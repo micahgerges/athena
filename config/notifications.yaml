@@ -1,0 +1,19 @@
+# Signal notifications — Athena texts the owner on JARVIS's existing Signal
+# account (signal-cli, container-internal HTTP). Flood rules from the
+# turn-done plugin: 10-min cooldown, quiet hours 00:00–05:00 owner-local,
+# DRY-RUN BY DEFAULT.
+#
+# Enable path: 1) set enabled: true, 2) run `athena notify --message test`
+# and confirm the DRY_SEND line in data/notify.log, 3) `touch data/notify.live`
+# to go live. Delete that file = instant kill.
+
+enabled: true                     # gate #1 (dry-run still applies without .live)
+endpoint: http://signal-cli:8080
+recipient: ""                     # empty = pairing-file anchor (approved owner)
+pairing_file: /run/pairing/signal-approved.json
+cooldown_secs: 600                # min gap between any two texts
+quiet_start: 0                    # owner-local hours nobody gets texted
+quiet_end: 5
+timezone: America/New_York
+live_path: /app/data/notify.live  # file presence = actually send
+log_path: /app/data/notify.log    # every attempt/skip/send is logged here

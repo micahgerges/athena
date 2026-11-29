@@ -29,15 +29,23 @@ research/           Python sidecar (M1): model training/inference, validation
 # run tests (no toolchain needed — uses Docker)
 docker run --rm -v "$PWD":/src -w /src rust:1-slim cargo test --workspace -j 2
 
-# build + run the stack
+# build + run the stack (dashboard + heartbeat)
 docker compose up -d --build
 docker compose exec athena athena status
 
-# controls (any of these)
+# dashboard — http://127.0.0.1:7788/  (read-only open; pause/resume/kill
+# buttons need the token from secrets/.env — the browser prompts once)
+curl http://127.0.0.1:7788/api/status
+
+# controls (CLI, any of these)
 docker compose exec athena athena pause --reason "manual"
 docker compose exec athena athena resume
 docker compose exec athena athena kill --reason "something is wrong"   # trips KILL
 docker compose exec athena athena kill --rearm                        # manual re-arm ONLY
+
+# alerts (Signal via JARVIS's signal-cli — dry-run by default)
+docker compose exec athena athena notify --message "test"    # logs DRY_SEND
+# go live: touch data/notify.live   (delete = instant kill)
 ```
 
 ## Non-negotiables (from DESIGN.md)

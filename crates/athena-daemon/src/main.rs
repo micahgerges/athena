@@ -1,20 +1,36 @@
-//! Athena daemon CLI — status / pause / resume / kill / heartbeat.
+//! Athena daemon CLI — status / pause / resume / kill / heartbeat / serve.
 //!
-//! M0: manual controls + heartbeat loop. The decision engine (M2) will
-//! subscribe to the same kill/pause flags this CLI manages.
+//! `serve` runs the web dashboard + heartbeat in one process (the M0.5
+//! observability surface). The decision engine (M2) will subscribe to the
+//! same kill/pause flags these controls manage.
+
+mod notify;
 
 use anyhow::{bail, Context, Result};
-use athena_risk::{KillSwitch, RiskConfig, RiskState};
 use athena_journal::Journal;
-use chrono::Utc;
+use athena_risk::{KillSwitch, RiskConfig, RiskState};
+use axum::{
+    extract::{Query, State},
+    http::{HeaderMap, StatusCode},
+    response::{Html, IntoResponse},
+    routing::{get, post},
+    Json, Router,
+};
 use clap::{Parser, Subcommand};
-use std::path::PathBuf;
+use chrono::Utc;
+use serde_json::json;
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
+
+const DASHBOARD_PAGE: &str = include_str!("dashboard.html");
 
 #[derive(Parser)]
 #[command(
     name = "athena",
-    about = "Athena trading harness — controls and status",
+    about = "Athena trading harness — controls, status, dashboard",
     version
 )]
 struct Cli {
@@ -46,10 +62,24 @@ enum Cmd {
         #[arg(long)]
         rearm: bool,
     },
-    /// Run the heartbeat loop: persist state, journal, print liveness.
+    /// Run the heartbeat loop only (no dashboard): persist state, journal.
     Heartbeat {
         #[arg(long, default_value_t = 30)]
         interval: u64,
+    },
+    /// Serve the web dashboard + heartbeat (the M0.5 observability surface).
+    Serve {
+        #[arg(long, default_value = "127.0.0.1:7788")]
+        bind: String,
+        #[arg(long, default_value_t = 30)]
+        interval: u64,
+    },
+    /// Send a test notification (dry-run unless data/notify.live exists).
+    Notify {
+        #[arg(long)]
+        message: String,
+        #[arg(long, default_value = "test")]
+        kind: String,
     },
 }
 
@@ -59,14 +89,15 @@ struct Ctx {
     state: RiskState,
     kill: KillSwitch,
     journal: Journal,
+    notify: notify::NotifyConfig,
 }
 
-fn load_ctx(config_dir: &PathBuf, data_dir: &PathBuf) -> Result<Ctx> {
-    std::fs::create_dir_all(data_dir)
+fn load_ctx(config_dir: &Path, data_dir: &Path) -> Result<Ctx> {
+    fs::create_dir_all(data_dir)
         .with_context(|| format!("creating data dir {}", data_dir.display()))?;
 
-    let config = RiskConfig::load(&config_dir.join("risk.yaml"))
-        .context("loading config/risk.yaml")?;
+    let config = RiskConfig::load(&config_dir.join("risk.yaml")).context("loading config/risk.yaml")?;
+    let notify_cfg = notify::NotifyConfig::load(&config_dir.join("notifications.yaml"));
 
     let state_path = data_dir.join("state.json");
     let state = if state_path.exists() {
@@ -86,7 +117,14 @@ fn load_ctx(config_dir: &PathBuf, data_dir: &PathBuf) -> Result<Ctx> {
 
     let kill = KillSwitch::new(data_dir);
     let journal = Journal::open(&data_dir.join("state.db"))?;
-    Ok(Ctx { config, state_path, state, kill, journal })
+    Ok(Ctx {
+        config,
+        state_path,
+        state,
+        kill,
+        journal,
+        notify: notify_cfg,
+    })
 }
 
 fn save_state(ctx: &mut Ctx) -> Result<()> {
@@ -96,73 +134,380 @@ fn save_state(ctx: &mut Ctx) -> Result<()> {
 }
 
 fn print_status(ctx: &Ctx) {
-    let kill = ctx.kill.tripped();
-    let kill_line = match &kill {
+    let kill_line = match ctx.kill.tripped() {
         Some(k) => format!("TRIPPED — \"{}\" at {}", k.reason, k.tripped_at.to_rfc3339()),
         None => "armed (no trip)".into(),
     };
-    let exposure: f64 = 0.0; // M3+: from reconciled account state
     println!("athena status @ {}", Utc::now().to_rfc3339());
     println!("  kill switch : {}", kill_line);
     println!(
         "  paused      : {}",
         if ctx.state.paused { "YES — no new risk" } else { "no" }
     );
-    println!("  equity      : {:.2}", ctx.state.hwm_equity); // M0: HWM stands in until reconciled
     println!("  hwm equity  : {:.2}", ctx.state.hwm_equity);
     println!("  daily pnl   : {:.2}", ctx.state.daily_pnl);
-    println!("  exposure    : {:.2} / cap {:.2}", exposure, ctx.config.max_spot_exposure_frac * ctx.state.hwm_equity);
     println!(
-        "  limits      : risk/trade {:.2}% · asset cap {:.0}% · daily {:.0}% · drawdown kill {:.0}% · personal stop {:.0}%",
+        "  limits      : risk/trade {:.2}% · asset cap {:.0}% · daily {:.0}% · drawdown kill {:.0}% · personal stop {:.0}% · min order {:.0}",
         ctx.config.risk_per_trade_frac * 100.0,
         ctx.config.per_asset_cap_frac * 100.0,
         ctx.config.daily_loss_limit_frac * 100.0,
         ctx.config.drawdown_kill_frac * 100.0,
         ctx.config.personal_stop_frac * 100.0,
+        ctx.config.min_order_notional,
     );
     match ctx.journal.count() {
         Ok(n) => println!("  journal     : {} events", n),
-        Err(e) => println!("  journal     : ERROR {}", e),
+        Err(e) => println!("  journal     : ERROR {e}"),
     }
 }
 
+/// Fire-and-forget alert; notify::send logs everything itself and the flood
+/// rules (cooldown/quiet/dry-run) live there. Never fails the caller.
+fn notify_async(cfg: notify::NotifyConfig, kind: &str, message: String) {
+    let kind = kind.to_string();
+    tokio::spawn(async move {
+        let res = tokio::task::spawn_blocking(move || notify::send(&cfg, &kind, &message)).await;
+        match res {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => println!("[notify] skipped: {e}"),
+            Err(e) => println!("[notify] join error: {e}"),
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Dashboard (axum)
+// ---------------------------------------------------------------------------
+
+struct App {
+    config_dir: PathBuf,
+    data_dir: PathBuf,
+    token: Option<String>,
+}
+
+/// Controls need a token: env var wins, else secrets/.env. No token = GETs
+/// work, POSTs are locked (fail closed, never open controls on a LAN).
+fn resolve_token() -> Option<String> {
+    if let Ok(v) = fs::read_to_string("/app/secrets/.env") {
+        for line in v.lines() {
+            if let Some(rest) = line.strip_prefix("ATHENA_DASHBOARD_TOKEN=") {
+                let t = rest.trim().trim_matches('"').to_string();
+                if !t.is_empty() {
+                    return Some(t);
+                }
+            }
+        }
+    }
+    std::env::var("ATHENA_DASHBOARD_TOKEN")
+        .ok()
+        .filter(|v| !v.is_empty())
+}
+
+fn authorize(app: &App, headers: &HeaderMap) -> Result<(), StatusCode> {
+    let expected = app.token.as_ref().ok_or(StatusCode::FORBIDDEN)?;
+    match headers.get("x-athena-token").and_then(|v| v.to_str().ok()) {
+        Some(got) if got == expected => Ok(()),
+        _ => Err(StatusCode::UNAUTHORIZED),
+    }
+}
+
+fn ctx_of(app: &App) -> Result<Ctx, StatusCode> {
+    load_ctx(&app.config_dir, &app.data_dir).map_err(|e| {
+        eprintln!("request ctx error: {e:#}");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })
+}
+
+async fn h_index() -> Html<&'static str> {
+    Html(DASHBOARD_PAGE)
+}
+
+async fn h_status(State(app): State<Arc<App>>) -> impl IntoResponse {
+    let ctx = match ctx_of(&app) {
+        Ok(c) => c,
+        Err(e) => return e.into_response(),
+    };
+    let notify_live = Path::new(&ctx.notify.live_path).exists();
+    let body = json!({
+        "ts": Utc::now().to_rfc3339(),
+        "kill": ctx.kill.tripped(),
+        "paused": ctx.state.paused,
+        "hwm_equity": ctx.state.hwm_equity,
+        "daily_pnl": ctx.state.daily_pnl,
+        "stake_funded": ctx.state.stake_funded,
+        "limits": {
+            "risk_per_trade_frac": ctx.config.risk_per_trade_frac,
+            "max_spot_exposure_frac": ctx.config.max_spot_exposure_frac,
+            "per_asset_cap_frac": ctx.config.per_asset_cap_frac,
+            "daily_loss_limit_frac": ctx.config.daily_loss_limit_frac,
+            "drawdown_kill_frac": ctx.config.drawdown_kill_frac,
+            "personal_stop_frac": ctx.config.personal_stop_frac,
+            "min_order_notional": ctx.config.min_order_notional,
+        },
+        "journal_events": ctx.journal.count().unwrap_or(0),
+        "notify": { "enabled": ctx.notify.enabled, "live": notify_live },
+        "controls_locked": app.token.is_none(),
+    });
+    Json(body).into_response()
+}
+
+async fn h_events(
+    State(app): State<Arc<App>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    let ctx = match ctx_of(&app) {
+        Ok(c) => c,
+        Err(e) => return e.into_response(),
+    };
+    let limit: u32 = q
+        .get("limit")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(50)
+        .clamp(1, 500);
+    match ctx.journal.recent(limit) {
+        Ok(rows) => {
+            let out: Vec<_> = rows
+                .iter()
+                .map(|r| {
+                    let payload = serde_json::from_str::<serde_json::Value>(&r.payload)
+                        .unwrap_or_else(|_| json!(r.payload));
+                    json!({ "id": r.id, "ts": r.ts, "kind": r.kind,
+                            "correlation_id": r.correlation_id, "payload": payload })
+                })
+                .collect();
+            Json(out).into_response()
+        }
+        Err(e) => {
+            eprintln!("events error: {e}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+fn ctl_ok(extra: serde_json::Value) -> axum::response::Response {
+    Json(extra).into_response()
+}
+
+async fn h_pause(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> impl IntoResponse {
+    if let Err(e) = authorize(&app, &headers) {
+        return e.into_response();
+    }
+    let mut ctx = match ctx_of(&app) {
+        Ok(c) => c,
+        Err(e) => return e.into_response(),
+    };
+    let reason = body
+        .get("reason")
+        .and_then(|v| v.as_str())
+        .unwrap_or("dashboard")
+        .to_string();
+    ctx.state.paused = true;
+    if let Err(e) = save_state(&mut ctx) {
+        eprintln!("pause save error: {e:#}");
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    if let Err(e) = ctx.journal.append("pause", "dashboard", &json!({ "reason": reason })) {
+        eprintln!("pause journal error: {e}");
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    ctl_ok(json!({ "ok": true, "paused": true }))
+}
+
+async fn h_resume(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(_body): Json<serde_json::Value>,
+) -> impl IntoResponse {
+    if let Err(e) = authorize(&app, &headers) {
+        return e.into_response();
+    }
+    let mut ctx = match ctx_of(&app) {
+        Ok(c) => c,
+        Err(e) => return e.into_response(),
+    };
+    if ctx.kill.tripped().is_some() {
+        return (StatusCode::CONFLICT, "kill switch is tripped — re-arm first")
+            .into_response();
+    }
+    ctx.state.paused = false;
+    if let Err(e) = save_state(&mut ctx) {
+        eprintln!("resume save error: {e:#}");
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    let _ = ctx.journal.append("resume", "dashboard", &json!({ "actor": "dashboard" }));
+    ctl_ok(json!({ "ok": true, "paused": false }))
+}
+
+async fn h_kill(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> impl IntoResponse {
+    if let Err(e) = authorize(&app, &headers) {
+        return e.into_response();
+    }
+    let mut ctx = match ctx_of(&app) {
+        Ok(c) => c,
+        Err(e) => return e.into_response(),
+    };
+    let reason = body
+        .get("reason")
+        .and_then(|v| v.as_str())
+        .unwrap_or("dashboard kill")
+        .to_string();
+    match ctx.kill.trip(&reason) {
+        Ok(rec) => {
+            ctx.state.paused = true;
+            let _ = save_state(&mut ctx);
+            let _ = ctx.journal.append("kill_trip", "dashboard", &rec);
+            notify_async(
+                ctx.notify.clone(),
+                "kill",
+                format!("ATHENA KILL SWITCH — \"{reason}\" — check the dashboard."),
+            );
+            ctl_ok(json!({ "ok": true, "tripped": rec }))
+        }
+        Err(e) => {
+            eprintln!("kill trip error: {e}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+async fn h_rearm(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(_body): Json<serde_json::Value>,
+) -> impl IntoResponse {
+    if let Err(e) = authorize(&app, &headers) {
+        return e.into_response();
+    }
+    let ctx = match ctx_of(&app) {
+        Ok(c) => c,
+        Err(e) => return e.into_response(),
+    };
+    let prev = ctx.kill.tripped();
+    if let Err(e) = ctx.kill.rearm() {
+        eprintln!("rearm error: {e}");
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    let _ = ctx
+        .journal
+        .append("kill_rearm", "dashboard", &json!({ "previous": prev }));
+    ctl_ok(json!({ "ok": true, "rearmed": true }))
+}
+
+async fn h_notify(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> impl IntoResponse {
+    if let Err(e) = authorize(&app, &headers) {
+        return e.into_response();
+    }
+    let ctx = match ctx_of(&app) {
+        Ok(c) => c,
+        Err(e) => return e.into_response(),
+    };
+    let message = body
+        .get("message")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Athena dashboard test")
+        .to_string();
+    let cfg = ctx.notify.clone();
+    let res = tokio::task::spawn_blocking(move || notify::send(&cfg, "test", &message)).await;
+    match res {
+        Ok(Ok(())) => ctl_ok(json!({ "ok": true, "dry_run_or_sent": true })),
+        Ok(Err(e)) => (StatusCode::CONFLICT, format!("skipped: {e}")).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+fn router(app: Arc<App>) -> Router {
+    Router::new()
+        .route("/", get(h_index))
+        .route("/api/status", get(h_status))
+        .route("/api/events", get(h_events))
+        .route("/api/pause", post(h_pause))
+        .route("/api/resume", post(h_resume))
+        .route("/api/kill", post(h_kill))
+        .route("/api/rearm", post(h_rearm))
+        .route("/api/notify", post(h_notify))
+        .with_state(app)
+}
+
+async fn run_heartbeat(app: Arc<App>, interval: u64) {
+    let mut tick = tokio::time::interval(Duration::from_secs(interval.max(1)));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        let a = app.clone();
+        let out = tokio::task::spawn_blocking(move || -> Result<(bool, bool), String> {
+            let ctx = load_ctx(&a.config_dir, &a.data_dir).map_err(|e| format!("{e:#}"))?;
+            let killed = ctx.kill.tripped().is_some();
+            let paused = ctx.state.paused;
+            let payload = json!({
+                "ts": Utc::now().to_rfc3339(),
+                "kill_tripped": killed,
+                "paused": paused,
+                "hwm_equity": ctx.state.hwm_equity,
+            });
+            ctx.journal
+                .append("heartbeat", "sys", &payload)
+                .map_err(|e| e.to_string())?;
+            Ok((killed, paused))
+        })
+        .await;
+        match out {
+            Ok(Ok((killed, paused))) => {
+                let f = if killed { "KILL" } else if paused { "PAUSE" } else { "ok" };
+                println!("[{f}] heartbeat");
+            }
+            Ok(Err(e)) => eprintln!("heartbeat error: {e}"),
+            Err(e) => eprintln!("heartbeat join error: {e}"),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    let mut ctx = load_ctx(&cli.config_dir, &cli.data_dir)?;
 
     match cli.cmd {
         Cmd::Status => {
+            let ctx = load_ctx(&cli.config_dir, &cli.data_dir)?;
             print_status(&ctx);
         }
         Cmd::Pause { reason } => {
+            let mut ctx = load_ctx(&cli.config_dir, &cli.data_dir)?;
             ctx.state.paused = true;
             save_state(&mut ctx)?;
-            ctx.journal.append(
-                "pause",
-                "ctl",
-                &serde_json::json!({ "reason": reason, "actor": "cli" }),
-            )?;
+            ctx.journal
+                .append("pause", "ctl", &json!({ "reason": reason, "actor": "cli" }))?;
             println!("PAUSED — no new risk will be taken. Reason: {reason}");
         }
         Cmd::Resume => {
+            let mut ctx = load_ctx(&cli.config_dir, &cli.data_dir)?;
             if ctx.kill.tripped().is_some() {
                 bail!("kill switch is tripped — re-arm it first (athena kill --rearm)");
             }
             ctx.state.paused = false;
             save_state(&mut ctx)?;
-            ctx.journal
-                .append("resume", "ctl", &serde_json::json!({ "actor": "cli" }))?;
+            ctx.journal.append("resume", "ctl", &json!({ "actor": "cli" }))?;
             println!("RESUMED.");
         }
         Cmd::Kill { reason, rearm } => {
+            let mut ctx = load_ctx(&cli.config_dir, &cli.data_dir)?;
             if rearm {
                 let prev = ctx.kill.tripped();
                 ctx.kill.rearm()?;
-                ctx.journal.append(
-                    "kill_rearm",
-                    "ctl",
-                    &serde_json::json!({ "actor": "cli", "previous": prev }),
-                )?;
+                ctx.journal
+                    .append("kill_rearm", "ctl", &json!({ "actor": "cli", "previous": prev }))?;
                 println!("KILL SWITCH RE-ARMED (human action recorded).");
             } else {
                 let reason = reason.unwrap_or_else(|| "manual kill".into());
@@ -170,34 +515,56 @@ fn main() -> Result<()> {
                 ctx.state.paused = true;
                 save_state(&mut ctx)?;
                 ctx.journal.append("kill_trip", "ctl", &rec)?;
-                println!("KILL SWITCH TRIPPED — \"{}\". Positions must be flattened by", rec.reason);
-                println!("the operator/executor; new risk is impossible until --rearm.");
+                notify_async(
+                    ctx.notify.clone(),
+                    "kill",
+                    format!("ATHENA KILL SWITCH — \"{reason}\""),
+                );
+                println!("KILL SWITCH TRIPPED — \"{reason}\". New risk is impossible until");
+                println!("--rearm; flatten positions via executor/operator.");
             }
         }
         Cmd::Heartbeat { interval } => {
-            println!(
-                "athena heartbeat every {}s — kill={} paused={}",
-                interval,
-                if ctx.kill.tripped().is_some() { "TRIPPED" } else { "armed" },
-                ctx.state.paused
-            );
-            loop {
-                // Re-read flags each tick so external trips (file writes from
-                // another container/host) are honored without a restart.
-                let kill = KillSwitch::new(&cli.data_dir);
-                let tripped = kill.tripped();
-                let payload = serde_json::json!({
-                    "ts": Utc::now().to_rfc3339(),
-                    "kill_tripped": tripped.is_some(),
-                    "paused": ctx.state.paused,
-                    "hwm_equity": ctx.state.hwm_equity,
-                });
-                if let Err(e) = ctx.journal.append("heartbeat", "sys", &payload) {
-                    eprintln!("heartbeat journal error: {e}");
+            let rt = tokio::runtime::Runtime::new()?;
+            let app = Arc::new(App {
+                config_dir: cli.config_dir.clone(),
+                data_dir: cli.data_dir.clone(),
+                token: resolve_token(),
+            });
+            rt.block_on(async move {
+                println!("athena heartbeat every {interval}s (no dashboard)");
+                run_heartbeat(app, interval).await;
+            });
+        }
+        Cmd::Serve { bind, interval } => {
+            let app = Arc::new(App {
+                config_dir: cli.config_dir.clone(),
+                data_dir: cli.data_dir.clone(),
+                token: resolve_token(),
+            });
+            let rt = tokio::runtime::Runtime::new()?;
+            rt.block_on(async move {
+                {
+                    let a = app.clone();
+                    tokio::spawn(async move { run_heartbeat(a, interval).await });
                 }
-                let flag = if tripped.is_some() { "KILL" } else if ctx.state.paused { "PAUSE" } else { "ok" };
-                println!("[{}] heartbeat", flag);
-                std::thread::sleep(Duration::from_secs(interval));
+                let listener = tokio::net::TcpListener::bind(&bind)
+                    .await
+                    .with_context(|| format!("binding dashboard on {bind}"))?;
+                println!("athena dashboard: http://{bind}/  (controls {})",
+                    if app.token.is_some() { "enabled (token)" } else { "LOCKED — set ATHENA_DASHBOARD_TOKEN" });
+                axum::serve(listener, router(app)).await?;
+                Ok::<(), anyhow::Error>(())
+            })?;
+        }
+        Cmd::Notify { message, kind } => {
+            let ctx = load_ctx(&cli.config_dir, &cli.data_dir)?;
+            match notify::send(&ctx.notify, &kind, &message) {
+                Ok(()) => println!("notify: ok (sent or dry-run — see data/notify.log)"),
+                Err(e) => {
+                    println!("notify: skipped — {e}");
+                    std::process::exit(1);
+                }
             }
         }
     }

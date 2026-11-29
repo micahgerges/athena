@@ -9,20 +9,34 @@ services:
       - "/app/config"
       - "--data-dir"
       - "/app/data"
-      - "heartbeat"
+      - "serve"
+      - "--bind"
+      - "0.0.0.0:7788"
       - "--interval"
       - "30"
+    ports:
+      # Loopback-only by default. To view from LAN, change to "7788:7788"
+      # (controls still require the dashboard token — see secrets/.env).
+      - "127.0.0.1:7788:7788"
     volumes:
       - ./config:/app/config:ro
       - ./data:/app/data
       - ./secrets:/app/secrets:ro
-    # M3+: join jarvis-opencode to reach opencode:4096 for the LLM layer.
-    # networks: [jarvis-opencode]
+      # Read-only anchor shared from JARVIS: approved-owner Signal UUID so
+      # alerts reach the same thread hermes' turn-done plugin texts.
+      - /jarvis/data/platforms/pairing/signal-approved.json:/run/pairing/signal-approved.json:ro
+    # Join JARVIS's network: signal-cli:8080 (alerts) + opencode:4096 (LLM).
+    networks:
+      - jarvis-opencode
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
+
+networks:
+  jarvis-opencode:
+    external: true
 
 # Python research sidecar (M1): Kronos/Chronos inference, training, validation.
 # research:

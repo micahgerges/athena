@@ -194,9 +194,13 @@ it never bypasses sizing. Copy-lag is assumed and modeled — the scorecard uses
   machine `compose up` → restore → **boot = open DB → reconcile positions with
   exchange (exchange = truth) → verify kill state (tripped survives restart) →
   only then accept orders.**
-- Ops: 3-tier alerting to the **jarvis-signal** channel (auto-action / page /
-  log), kill switch 3 ways (file flag, drawdown auto, HTTP panic), rehearsed
-  quarterly; structured JSON audit with correlation IDs across order lifecycle.
+- Ops: 3-tier alerting to **JARVIS's Signal channel** (signal-cli JSON-RPC,
+  same thread as hermes/turn-done — 10-min cooldown, quiet hours 00–05
+  owner-local, **dry-run by default**: `data/notify.live` must exist to
+  actually send), kill switch 3 ways (file flag, dashboard/CLI, drawdown
+  auto), rehearsed quarterly; structured JSON audit with correlation IDs
+  across the order lifecycle. Web dashboard at `:7788` (read-only open,
+  token-gated controls).
 
 ## 13. Roadmap
 
@@ -213,8 +217,9 @@ it never bypasses sizing. Copy-lag is assumed and modeled — the scorecard uses
 
 1. Majors venue: Bitget vs Bybit vs OKX (OKX has an official agent MCP) + which
    fiat-ramp venue (Kraken/Coinbase class).
-2. `jarvis-signal` channel: does not exist in JARVIS config yet — Telegram bot?
-   to be wired as a pluggable notifier.
+2. ~~`jarvis-signal` channel~~ **RESOLVED 2026-11-29**: it's JARVIS's existing
+   Signal account (signal-cli, `jarvis-opencode` network). Athena alerts reuse
+   it via JSON-RPC with turn-done's flood rules; dry-run until `notify.live`.
 3. Primary timeframe: 1h recommended for first validation; harness may extend
    to 5m later (owner: "the harness decides dynamically").
 4. Exact fee tiers at onboarding (verify, don't trust docs).

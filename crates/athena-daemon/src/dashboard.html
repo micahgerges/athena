@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ATHENA</title>
+<style>
+  :root {
+    --bg: #0b0e14; --card: #131722; --line: #232a38; --txt: #d7dde8;
+    --dim: #7b8699; --gold: #e8b64c; --green: #3fb96f; --amber: #d9a441;
+    --red: #e5484d; --blue: #5b9dff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--txt);
+    font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  header {
+    display: flex; align-items: center; gap: 14px; padding: 14px 20px;
+    border-bottom: 1px solid var(--line); background: #0e1219;
+    position: sticky; top: 0; z-index: 5;
+  }
+  h1 { font-size: 16px; letter-spacing: 4px; margin: 0; color: var(--gold); font-weight: 700; }
+  .badge { font-size: 11px; color: var(--dim); border: 1px solid var(--line); padding: 2px 8px; border-radius: 999px; }
+  .pill {
+    margin-left: auto; font-weight: 700; font-size: 13px; letter-spacing: 1px;
+    padding: 5px 14px; border-radius: 999px; border: 1px solid transparent;
+  }
+  .pill.armed  { background: rgba(63,185,111,.12); color: var(--green); border-color: rgba(63,185,111,.4); }
+  .pill.paused { background: rgba(217,164,65,.12);  color: var(--amber); border-color: rgba(217,164,65,.4); }
+  .pill.killed { background: rgba(229,72,77,.15);  color: var(--red);   border-color: rgba(229,72,77,.5); animation: blink 1.2s infinite; }
+  @keyframes blink { 50% { opacity: .55; } }
+  main { padding: 18px 20px 40px; max-width: 1100px; margin: 0 auto; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .card .k { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: 1px; }
+  .card .v { font-size: 22px; font-weight: 650; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .card .s { color: var(--dim); font-size: 11px; margin-top: 2px; }
+  .neg { color: var(--red); } .pos { color: var(--green); }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 2px; color: var(--dim); margin: 22px 0 8px; }
+  .limits { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; color: var(--txt); }
+  .chip b { color: var(--gold); font-weight: 650; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; }
+  button {
+    background: #1a2130; color: var(--txt); border: 1px solid var(--line);
+    border-radius: 8px; padding: 9px 16px; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  button:hover { border-color: var(--blue); }
+  button.danger { background: rgba(229,72,77,.12); border-color: rgba(229,72,77,.45); color: #ff8f93; }
+  button.warn   { background: rgba(217,164,65,.10); border-color: rgba(217,164,65,.4);  color: #f0c675; }
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); font-size: 12px; vertical-align: top; }
+  th { color: var(--dim); text-transform: uppercase; font-size: 10px; letter-spacing: 1px; background: #0f1420; }
+  tr:last-child td { border-bottom: 0; }
+  td.kind { color: var(--blue); font-weight: 600; white-space: nowrap; }
+  td.ts { color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  td.payload { color: var(--txt); word-break: break-word; max-width: 480px; }
+  .foot { color: var(--dim); font-size: 11px; margin-top: 24px; }
+  .locknote { color: var(--amber); font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ATHENA</h1>
+  <span class="badge">M0.5 · paper mode</span>
+  <span class="badge" id="notifyBadge">notify: …</span>
+  <span class="pill armed" id="pill">…</span>
+</header>
+<main>
+  <div class="grid" id="cards">
+    <div class="card"><div class="k">HWM equity</div><div class="v" id="hwm">–</div><div class="s">state.json until M3 reconcile</div></div>
+    <div class="card"><div class="k">Daily PnL</div><div class="v" id="pnl">–</div><div class="s" id="pnlSub">UTC day</div></div>
+    <div class="card"><div class="k">Kill switch</div><div class="v" id="kill">–</div><div class="s" id="killSub">–</div></div>
+    <div class="card"><div class="k">Paused</div><div class="v" id="paused">–</div><div class="s">operator gate</div></div>
+    <div class="card"><div class="k">Journal events</div><div class="v" id="events">–</div><div class="s">append-only</div></div>
+  </div>
+
+  <h2>Risk envelope <span class="locknote" id="lockNote"></span></h2>
+  <div class="limits" id="limits"></div>
+
+  <h2>Controls</h2>
+  <div class="controls">
+    <button class="warn" onclick="act('pause')">Pause</button>
+    <button onclick="act('resume')">Resume</button>
+    <button class="danger" onclick="act('kill')">KILL</button>
+    <button onclick="act('rearm')">Re-arm</button>
+    <button onclick="act('notify')">Test alert</button>
+  </div>
+
+  <h2>Event feed</h2>
+  <table>
+    <thead><tr><th>time (UTC)</th><th>kind</th><th>correlation</th><th>payload</th></tr></thead>
+    <tbody id="feed"><tr><td colspan="4" class="ts">loading…</td></tr></tbody>
+  </table>
+
+  <div class="foot">
+    models propose · code decides · the LLM never executes — <span id="clock"></span>
+  </div>
+</main>
+<script>
+let TOKEN = localStorage.getItem('athena_token') || '';
+
+async function api(path, opts = {}) {
+  const headers = { 'content-type': 'application/json' };
+  if (TOKEN) headers['x-athena-token'] = TOKEN;
+  const res = await fetch(path, { ...opts, headers });
+  if (res.status === 401 || res.status === 403) {
+    if (confirm('Controls need the dashboard token. OK to enter it now.')) {
+      TOKEN = prompt('ATHENA_DASHBOARD_TOKEN:');
+      if (TOKEN) localStorage.setItem('athena_token', TOKEN.trim());
+      TOKEN = (TOKEN || '').trim();
+      const h2 = { 'content-type': 'application/json' };
+      if (TOKEN) h2['x-athena-token'] = TOKEN;
+      const r2 = await fetch(path, { ...opts, headers: h2 });
+      if (!r2.ok) throw new Error(await r2.text());
+      return r2.json();
+    }
+    throw new Error('controls locked');
+  }
+  if (res.status === 409) throw new Error(await res.text());
+  if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + await res.text());
+  return res.json();
+}
+
+function pct(x) { return (x * 100).toFixed(x * 100 % 1 === 0 ? 0 : 1) + '%'; }
+function num(x) { return Number(x).toFixed(2); }
+
+function renderStatus(s) {
+  const pill = document.getElementById('pill');
+  if (s.kill) { pill.className = 'pill killed'; pill.textContent = 'KILL TRIPPED'; }
+  else if (s.paused) { pill.className = 'pill paused'; pill.textContent = 'PAUSED'; }
+  else { pill.className = 'pill armed'; pill.textContent = 'ARMED'; }
+
+  document.getElementById('hwm').textContent = num(s.hwm_equity);
+  const pnl = document.getElementById('pnl');
+  pnl.textContent = num(s.daily_pnl);
+  pnl.className = 'v ' + (s.daily_pnl < 0 ? 'neg' : s.daily_pnl > 0 ? 'pos' : '');
+
+  const kill = document.getElementById('kill');
+  kill.textContent = s.kill ? 'TRIPPED' : 'armed';
+  kill.className = 'v ' + (s.kill ? 'neg' : 'pos');
+  document.getElementById('killSub').textContent = s.kill
+    ? `"${s.kill.reason}" @ ${s.kill.tripped_at.slice(0, 19)}Z` : 'no trip';
+
+  document.getElementById('paused').textContent = s.paused ? 'YES' : 'no';
+  document.getElementById('paused').className = 'v ' + (s.paused ? '' : 'pos');
+  document.getElementById('events').textContent = s.journal_events;
+
+  const n = document.getElementById('notifyBadge');
+  n.textContent = 'notify: ' + (s.notify.enabled ? (s.notify.live ? 'LIVE' : 'dry-run') : 'off');
+
+  document.getElementById('lockNote').textContent =
+    s.controls_locked ? '— controls LOCKED (no token configured)' : '';
+  const L = s.limits;
+  document.getElementById('limits').innerHTML = [
+    ['risk/trade', pct(L.risk_per_trade_frac)],
+    ['max exposure', pct(L.max_spot_exposure_frac)],
+    ['asset cap', pct(L.per_asset_cap_frac)],
+    ['daily breaker', pct(L.daily_loss_limit_frac)],
+    ['drawdown kill', pct(L.drawdown_kill_frac)],
+    ['personal stop', pct(L.personal_stop_frac)],
+    ['min order', num(L.min_order_notional)],
+  ].map(([k, v]) => `<span class="chip">${k} <b>${v}</b></span>`).join('');
+}
+
+function renderFeed(rows) {
+  const body = document.getElementById('feed');
+  if (!rows.length) { body.innerHTML = '<tr><td colspan="4" class="ts">no events yet</td></tr>'; return; }
+  body.innerHTML = rows.map(r => {
+    const ts = r.ts.slice(0, 19).replace('T', ' ');
+    const pay = typeof r.payload === 'string' ? r.payload : JSON.stringify(r.payload);
+    return `<tr><td class="ts">${ts}</td><td class="kind">${r.kind}</td>` +
+           `<td class="ts">${r.correlation_id}</td><td class="payload">${pay.slice(0, 160)}</td></tr>`;
+  }).join('');
+}
+
+async function refresh() {
+  try {
+    const [s, ev] = await Promise.all([api('/api/status'), api('/api/events?limit=40')]);
+    renderStatus(s); renderFeed(ev);
+    document.getElementById('clock').textContent = 'last refresh ' + new Date().toISOString().slice(11, 19) + 'Z';
+  } catch (e) {
+    document.getElementById('pill').className = 'pill killed';
+    document.getElementById('pill').textContent = 'OFFLINE';
+    console.error(e);
+  }
+}
+
+async function act(name) {
+  let body = {};
+  if (name === 'pause') { const r = prompt('Pause reason?'); if (r === null) return; body.reason = r || 'dashboard'; }
+  if (name === 'kill') {
+    if (!confirm('TRIP THE KILL SWITCH?\n\nAll new risk becomes impossible until a manual re-arm.')) return;
+    const r = prompt('Reason?'); if (r === null) return; body.reason = r || 'dashboard kill';
+  }
+  if (name === 'resume' && !confirm('Resume new risk-taking?')) return;
+  if (name === 'rearm' && !confirm('RE-ARM the kill switch?\n\nThis is a deliberate human action and is journaled.')) return;
+  if (name === 'notify') body.message = 'Athena dashboard test @ ' + new Date().toISOString();
+  try {
+    const out = await api('/api/' + name, { method: 'POST', body: JSON.stringify(body) });
+    if (name === 'notify') alert('notify ok (dry-run or sent — see data/notify.log)');
+    if (name === 'kill') alert('KILL SWITCH TRIPPED');
+  } catch (e) { alert(String(e.message || e)); }
+  refresh();
+}
+
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>
