@@ -223,3 +223,7 @@ it never bypasses sizing. Copy-lag is assumed and modeled — the scorecard uses
 3. Primary timeframe: 1h recommended for first validation; harness may extend
    to 5m later (owner: "the harness decides dynamically").
 4. Exact fee tiers at onboarding (verify, don't trust docs).
+5. Owner wants the **full TradingView widget embedded** alongside our
+   lightweight-charts panel (future, M3+ dashboard pass) — external script
+   from tradingview.com, so decide then: iframe-widget toggle vs staying
+   fully self-hosted.
