@@ -5,8 +5,9 @@ A portable, self-improving crypto trading **harness**: deterministic Rust core
 baselines + LLM reasoning), append-only evidence journal, and a bounded
 self-improvement loop. The LLM reasons, learns, and explains — it never executes.
 
-**Status: M0** — repo skeleton, risk gate + kill switch, journal, pause/kill CLI,
-USB-restore drill. No live trading, no market data yet.
+**Status: M0.6** — repo skeleton, risk gate + kill switch, journal,
+pause/kill CLI + web dashboard with live TradingView charts, Signal notifier
+(dry-run), USB-restore drill. No live trading yet.
 
 ## Layout
 

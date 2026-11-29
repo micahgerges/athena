@@ -4,6 +4,7 @@
 //! observability surface). The decision engine (M2) will subscribe to the
 //! same kill/pause flags these controls manage.
 
+mod bars;
 mod notify;
 
 use anyhow::{bail, Context, Result};
@@ -26,6 +27,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const DASHBOARD_PAGE: &str = include_str!("dashboard.html");
+const CHART_LIB: &str = include_str!("vendor/lightweight-charts.standalone.production.js");
 
 #[derive(Parser)]
 #[command(
@@ -80,6 +82,13 @@ enum Cmd {
         message: String,
         #[arg(long, default_value = "test")]
         kind: String,
+    },
+    /// Fetch public OHLC bars (keyless Kraken) into data/bars.db.
+    FetchBars {
+        #[arg(long)]
+        pair: String,
+        #[arg(long, default_value_t = 60)]
+        interval: u32,
     },
 }
 
@@ -246,6 +255,10 @@ async fn h_status(State(app): State<Arc<App>>) -> impl IntoResponse {
         },
         "journal_events": ctx.journal.count().unwrap_or(0),
         "notify": { "enabled": ctx.notify.enabled, "live": notify_live },
+        "chart": {
+            "pairs": bars::ChartCfg::load(&app.config_dir).pairs,
+            "interval_minutes": bars::ChartCfg::load(&app.config_dir).interval_minutes,
+        },
         "controls_locked": app.token.is_none(),
     });
     Json(body).into_response()
@@ -401,6 +414,36 @@ async fn h_rearm(
     ctl_ok(json!({ "ok": true, "rearmed": true }))
 }
 
+async fn h_bars(
+    State(app): State<Arc<App>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    let Some(pair) = q.get("pair").filter(|p| !p.is_empty()).cloned() else {
+        return (StatusCode::BAD_REQUEST, "pair query param required").into_response();
+    };
+    let interval: u32 = q.get("interval").and_then(|s| s.parse().ok()).unwrap_or(60);
+    let limit: u32 = q.get("limit").and_then(|s| s.parse().ok()).unwrap_or(300).clamp(10, 2000);
+    let out = bars::BarStore::open(&app.data_dir.join("bars.db"))
+        .and_then(|store| store.recent(&pair, interval, limit));
+    match out {
+        Ok(rows) => Json(rows).into_response(),
+        Err(e) => {
+            eprintln!("bars error: {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, e).into_response()
+        }
+    }
+}
+
+async fn h_chart_lib() -> impl IntoResponse {
+    (
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )],
+        CHART_LIB,
+    )
+}
+
 async fn h_notify(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -437,6 +480,8 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/kill", post(h_kill))
         .route("/api/rearm", post(h_rearm))
         .route("/api/notify", post(h_notify))
+        .route("/api/bars", get(h_bars))
+        .route("/vendor/lightweight-charts.js", get(h_chart_lib))
         .with_state(app)
 }
 
@@ -548,6 +593,31 @@ fn main() -> Result<()> {
                     let a = app.clone();
                     tokio::spawn(async move { run_heartbeat(a, interval).await });
                 }
+                {
+                    // Chart feed: fetch bars for configured pairs immediately,
+                    // then refresh every 5 minutes (Kraken public OHLC).
+                    let a = app.clone();
+                    tokio::spawn(async move {
+                        let cfg = bars::ChartCfg::load(&a.config_dir);
+                        loop {
+                            for pair in cfg.pairs.clone() {
+                                let a2 = a.clone();
+                                let iv = cfg.interval_minutes;
+                                let p = pair.clone();
+                                let res = tokio::task::spawn_blocking(move || {
+                                    bars::fetch_and_store(&a2.data_dir, &p, iv)
+                                })
+                                .await;
+                                match res {
+                                    Ok(Ok(n)) => println!("[bars] {pair}@{iv}min → {n} rows"),
+                                    Ok(Err(e)) => eprintln!("[bars] {pair}: {e}"),
+                                    Err(e) => eprintln!("[bars] join: {e}"),
+                                }
+                            }
+                            tokio::time::sleep(Duration::from_secs(300)).await;
+                        }
+                    });
+                }
                 let listener = tokio::net::TcpListener::bind(&bind)
                     .await
                     .with_context(|| format!("binding dashboard on {bind}"))?;
@@ -566,6 +636,15 @@ fn main() -> Result<()> {
                     std::process::exit(1);
                 }
             }
+        }
+        Cmd::FetchBars { pair, interval } => {
+            let n = bars::fetch_and_store(&cli.data_dir, &pair, interval)
+                .map_err(|e| anyhow::anyhow!(e))?;
+            let total = bars::BarStore::open(&cli.data_dir.join("bars.db"))
+                .map_err(|e| anyhow::anyhow!(e))?
+                .count()
+                .map_err(|e| anyhow::anyhow!(e))?;
+            println!("stored {n} bars for {pair}@{interval}min → {}/bars.db (total {total})", cli.data_dir.display());
         }
     }
     Ok(())
