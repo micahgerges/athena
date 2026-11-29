@@ -1,0 +1,12 @@
+# LLM reasoning layer — never in the sizing/execution path (DESIGN.md §9).
+provider: opencode-api       # workhorse for arbitration + nightly reflection
+fallbacks:
+  - local-di                # DI-tuned local model (free path)
+  - deterministic-rules     # no LLM at all: rules-only mode, no new risk
+triggers:                    # invoke ONLY on these, never per-bar polling
+  - producer_disagreement
+  - regime_flip
+  - new_asset_class
+  - execution_exception
+  - nightly_reflection
+invocation_budget_monthly_usd: 30

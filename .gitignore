@@ -1,0 +1,23 @@
+# Rust
+/target/
+.cargo-cache/
+
+# State — the brain is backed up, never committed
+/data/*
+!/data/.gitkeep
+/backups/
+
+# Secrets
+/secrets/.env
+*.pem
+*.key
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+
+# Python research sidecar
+__pycache__/
+*.pyc
+.venv/

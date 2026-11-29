@@ -1,0 +1,16 @@
+# Signal producers — M0 placeholder. M1 registers the roster; each entry gets
+# a bench slot (walk-forward vs baselines) before it can carry weight.
+# Rule: producers propose numbers; they never execute.
+producers:
+  - id: ewma_baseline
+    enabled: true
+    role: baseline        # the bar everyone must beat
+  - id: kronos
+    enabled: false        # M1: patch eval-mode bug, then bench
+    role: path_vol_rank
+  - id: chronos2
+    enabled: false        # M1: ranges/distributions
+    role: ranges
+  - id: lightgbm_rank
+    enabled: false        # M1: trained on our bars
+    role: direction

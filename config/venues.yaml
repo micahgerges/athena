@@ -1,0 +1,5 @@
+# Venue adapters — M0 placeholder. M3 fills this in (Bitget/Bybit-class CEX
+# for majors, Jupiter/GMX DEX for memecoins). A dead venue is a config change,
+# never a code change: adapters implement one trait (quote/place/cancel/
+# positions/reconcile).
+venues: {}

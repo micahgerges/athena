@@ -1,0 +1,51 @@
+# Athena
+
+A portable, self-improving crypto trading **harness**: deterministic Rust core
+(risk gate → decision → execution), pluggable model producers (Kronos +
+baselines + LLM reasoning), append-only evidence journal, and a bounded
+self-improvement loop. The LLM reasons, learns, and explains — it never executes.
+
+**Status: M0** — repo skeleton, risk gate + kill switch, journal, pause/kill CLI,
+USB-restore drill. No live trading, no market data yet.
+
+## Layout
+
+```
+crates/
+  athena-core/      domain types (Bar, Signal, OrderIntent, Position)
+  athena-risk/      THE risk gate — sizing, caps, daily breaker, kill switch
+  athena-journal/   append-only SQLite event log (the audit trail)
+  athena-daemon/    CLI: status | pause | resume | kill | heartbeat
+config/             risk.yaml, venues.yaml, producers.yaml, llm.yaml (no secrets)
+data/               state.db, state.json, KILL flag, market/ — THE BRAIN (backed up)
+secrets/            .env (gitignored)
+scripts/            backup.sh, restore-drill.sh
+research/           Python sidecar (M1): model training/inference, validation
+```
+
+## Quickstart
+
+```sh
+# run tests (no toolchain needed — uses Docker)
+docker run --rm -v "$PWD":/src -w /src rust:1-slim cargo test --workspace -j 2
+
+# build + run the stack
+docker compose up -d --build
+docker compose exec athena athena status
+
+# controls (any of these)
+docker compose exec athena athena pause --reason "manual"
+docker compose exec athena athena resume
+docker compose exec athena athena kill --reason "something is wrong"   # trips KILL
+docker compose exec athena athena kill --rearm                        # manual re-arm ONLY
+```
+
+## Non-negotiables (from DESIGN.md)
+
+1. Models propose, code decides — the LLM can veto/reduce, never size or execute.
+2. The risk gate runs regardless of any model, LLM, or optimism.
+3. Kill switch survives restart and **never auto-rearms**.
+4. Every decision is journaled with its inputs under a correlation ID.
+5. State lives in `data/` — one directory, USB-portable, restic-backed.
+
+See [DESIGN.md](DESIGN.md) for the full design.

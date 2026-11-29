@@ -1,0 +1,18 @@
+[package]
+name = "athena-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "athena"
+path = "src/main.rs"
+
+[dependencies]
+athena-core.workspace = true
+athena-risk.workspace = true
+athena-journal.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+anyhow.workspace = true

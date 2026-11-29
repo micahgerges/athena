@@ -1,0 +1,30 @@
+services:
+  athena:
+    build: .
+    image: athena:0.1.0
+    container_name: athena
+    restart: unless-stopped
+    command:
+      - "--config-dir"
+      - "/app/config"
+      - "--data-dir"
+      - "/app/data"
+      - "heartbeat"
+      - "--interval"
+      - "30"
+    volumes:
+      - ./config:/app/config:ro
+      - ./data:/app/data
+      - ./secrets:/app/secrets:ro
+    # M3+: join jarvis-opencode to reach opencode:4096 for the LLM layer.
+    # networks: [jarvis-opencode]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+# Python research sidecar (M1): Kronos/Chronos inference, training, validation.
+# research:
+#   build: ./research
+#   profiles: ["research"]

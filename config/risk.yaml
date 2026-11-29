@@ -1,0 +1,25 @@
+# Athena risk limits — OWNER-EDITED ONLY.
+# The self-improvement loop may propose changes to this file but can never
+# write it (anti-reward-hacking: the agent cannot move its own goalposts).
+
+# Target risk per trade as fraction of equity (0.005 = 0.5%).
+# At $50 equity, venue minimums bind first — see DESIGN.md §6.
+risk_per_trade_frac: 0.005
+
+# Max total open spot notional / equity (0.50 = 50%).
+max_spot_exposure_frac: 0.50
+
+# Max open notional in one asset / equity (0.20 = 20% majors).
+per_asset_cap_frac: 0.20
+
+# Daily loss that flattens + halts 24h (UTC reset) (0.03 = 3%).
+daily_loss_limit_frac: 0.03
+
+# Drawdown from HWM that trips the kill switch; manual re-arm only (0.15 = 15%).
+drawdown_kill_frac: 0.15
+
+# Owner's permanent stop: -50% of lifetime funded stake → halt until owner decides.
+personal_stop_frac: 0.50
+
+# Smallest order the venue accepts (quote currency).
+min_order_notional: 5.0
