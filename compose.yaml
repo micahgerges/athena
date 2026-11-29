@@ -15,9 +15,10 @@ services:
       - "--interval"
       - "30"
     ports:
-      # Loopback-only by default. To view from LAN, change to "7788:7788"
-      # (controls still require the dashboard token — see secrets/.env).
-      - "127.0.0.1:7788:7788"
+      # LAN-reachable: http://192.168.0.100:7788/ — controls still require
+      # the dashboard token (browser prompts once; GETs are read-only).
+      # Tighter: revert to "127.0.0.1:7788:7788" + SSH tunnel.
+      - "7788:7788"
     volumes:
       - ./config:/app/config:ro
       - ./data:/app/data

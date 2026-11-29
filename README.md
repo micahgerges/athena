@@ -33,9 +33,10 @@ docker run --rm -v "$PWD":/src -w /src rust:1-slim cargo test --workspace -j 2
 docker compose up -d --build
 docker compose exec athena athena status
 
-# dashboard — http://127.0.0.1:7788/  (read-only open; pause/resume/kill
-# buttons need the token from secrets/.env — the browser prompts once)
-curl http://127.0.0.1:7788/api/status
+# dashboard — http://192.168.0.100:7788/ from any device on your LAN
+# (read-only open; pause/resume/kill buttons need the token from
+#  secrets/.env — the browser prompts once)
+curl http://192.168.0.100:7788/api/status
 
 # controls (CLI, any of these)
 docker compose exec athena athena pause --reason "manual"
