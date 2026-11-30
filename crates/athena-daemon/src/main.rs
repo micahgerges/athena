@@ -5,7 +5,9 @@
 //! same kill/pause flags these controls manage.
 
 mod bars;
+mod chat;
 mod notify;
+mod paper;
 
 use anyhow::{bail, Context, Result};
 use athena_journal::Journal;
@@ -89,6 +91,11 @@ enum Cmd {
         pair: String,
         #[arg(long, default_value_t = 60)]
         interval: u32,
+    },
+    /// Evaluate the paper engine once (--force ignores the new-bar gate).
+    PaperTick {
+        #[arg(long)]
+        force: bool,
     },
 }
 
@@ -571,6 +578,55 @@ async fn h_producers(State(app): State<Arc<App>>) -> impl IntoResponse {
     Json(out).into_response()
 }
 
+// ---------------------------------------------------------------- paper/chat
+
+async fn h_paper(State(app): State<Arc<App>>) -> impl IntoResponse {
+    let pf = paper::PaperFile::load(&app.config_dir);
+    Json(paper::status_payload(&app.data_dir, &pf))
+}
+
+async fn h_chat_sessions(State(app): State<Arc<App>>) -> impl IntoResponse {
+    Json(serde_json::Value::Array(chat::list_sessions(&app.data_dir)))
+}
+
+async fn h_chat_messages(
+    State(app): State<Arc<App>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    let Some(id) = q.get("id") else {
+        return (StatusCode::BAD_REQUEST, "id query param required").into_response();
+    };
+    match chat::load_messages(&app.data_dir, id) {
+        Ok(msgs) => Json(serde_json::Value::Array(msgs)).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, e).into_response(),
+    }
+}
+
+async fn h_chat(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> impl IntoResponse {
+    if let Err(e) = authorize(&app, &headers) {
+        return e.into_response();
+    }
+    let sid = body
+        .get("session_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+    let msg = body.get("message").and_then(|v| v.as_str()).unwrap_or("");
+    match chat::complete(&app.config_dir, &app.data_dir, sid, msg) {
+        Ok((session_id, reply)) => {
+            Json(json!({"session_id": session_id, "reply": reply})).into_response()
+        }
+        Err(e) => {
+            let code = if e.contains("LLM") { StatusCode::BAD_GATEWAY } else { StatusCode::BAD_REQUEST };
+            (code, e).into_response()
+        }
+    }
+}
+
 async fn h_notify(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -609,6 +665,10 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/notify", post(h_notify))
         .route("/api/bars", get(h_bars))
         .route("/api/producers", get(h_producers))
+        .route("/api/paper", get(h_paper))
+        .route("/api/chat/sessions", get(h_chat_sessions))
+        .route("/api/chat/messages", get(h_chat_messages))
+        .route("/api/chat", post(h_chat))
         .route("/vendor/lightweight-charts.js", get(h_chart_lib))
         .with_state(app)
 }
@@ -632,6 +692,33 @@ async fn run_heartbeat(app: Arc<App>, interval: u64) {
             ctx.journal
                 .append("heartbeat", "sys", &payload)
                 .map_err(|e| e.to_string())?;
+
+            // paper engine: evaluate on each NEW bar (live feed, simulated fills,
+            // shared kill switch + pause flag with the real system)
+            let pf = paper::PaperFile::load(&a.config_dir);
+            if pf.enabled {
+                match RiskConfig::load(&a.config_dir.join("risk.yaml")) {
+                    Ok(rc) => match paper::tick(&a.data_dir, &pf, &rc, ctx.state.paused, false) {
+                        Ok(outcome) => {
+                            for ev in outcome.events {
+                                println!("[paper] {ev}");
+                                let _ = ctx
+                                    .journal
+                                    .append("paper", "engine", &json!({ "event": ev }));
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("paper tick: {e}");
+                            let _ = ctx.journal.append(
+                                "paper_error",
+                                "engine",
+                                &json!({ "error": e }),
+                            );
+                        }
+                    },
+                    Err(e) => eprintln!("paper risk.yaml: {e}"),
+                }
+            }
             Ok((killed, paused))
         })
         .await;
@@ -773,6 +860,22 @@ fn main() -> Result<()> {
                 .count()
                 .map_err(|e| anyhow::anyhow!(e))?;
             println!("stored {n} bars for {pair}@{interval}min → {}/bars.db (total {total})", cli.data_dir.display());
+        }
+        Cmd::PaperTick { force } => {
+            let ctx = load_ctx(&cli.config_dir, &cli.data_dir)?;
+            let pf = paper::PaperFile::load(&cli.config_dir);
+            if !pf.enabled {
+                println!("paper trading is disabled (config/paper.yaml → enabled: false)");
+            }
+            let outcome = paper::tick(&cli.data_dir, &pf, &ctx.config, ctx.state.paused, force)
+                .map_err(|e| anyhow::anyhow!(e))?;
+            if outcome.events.is_empty() {
+                println!("paper: nothing to evaluate (no new bar / no qualifying signal)");
+            }
+            for ev in &outcome.events {
+                ctx.journal.append("paper", "ctl", &json!({ "event": ev }))?;
+                println!("{ev}");
+            }
         }
     }
     Ok(())

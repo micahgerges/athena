@@ -1,0 +1,32 @@
+# Paper trading — Option C (owner, 2026-11-30): frozen configs on the LIVE
+# Kraken feed with simulated fills, running NOW as an evidence generator
+# while the readiness bar stays hard-gated for real money (M4).
+# Shares the REAL kill switch and pause flag: `athena kill` stops paper too.
+#
+# Math mirrors the research backtest (entry = bar close + round-trip costs,
+# exit = close[t+h] − costs, time-based) so live-window paper results stay
+# comparable to the walk-forward evidence.
+enabled: true
+equity_usd: 1000.0            # paper dollars (mirror the eventual real funding)
+fee_bps: 10.0                 # spot taker per side — same as research
+slippage_bps: 5.0
+
+configs:
+  # The survivor: positive pooled over 5.8y walk-forward (+74%, 8/12 windows).
+  - id: eth-mom20-48h-k1
+    pair: ETH/USD             # daemon bars.db holds Kraken USD pairs
+    producer: mom20
+    horizon: 48
+    k: 1.0                    # conviction threshold × trailing vol
+    position_frac: 0.25
+    stop_distance_frac: 0.04  # gate sizing assumption (time-exit: no hard stop)
+
+  # CONTROL (pooled-negative on walk-forward — kept as a live A/B check:
+  # does the real feed reproduce the evidence? It should lose.)
+  - id: btc-mom20-48h-k1
+    pair: BTC/USD
+    producer: mom20
+    horizon: 48
+    k: 1.0
+    position_frac: 0.25
+    stop_distance_frac: 0.04

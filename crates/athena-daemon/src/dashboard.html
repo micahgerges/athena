@@ -62,6 +62,22 @@
   .st.leader { color: var(--green); border-color: rgba(63,185,111,.5); }
   .st.active { color: var(--blue); border-color: rgba(91,157,255,.45); }
   .st.candidate { color: var(--amber); border-color: rgba(217,164,65,.45); }
+  .chat { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+          max-height: 360px; overflow-y: auto; padding: 10px 12px;
+          display: flex; flex-direction: column; gap: 8px; }
+  .cmsg { padding: 8px 11px; border-radius: 9px; white-space: pre-wrap;
+          word-break: break-word; max-width: 92%; font-size: 13px; line-height: 1.5; }
+  .cmsg.user { background: #1a2130; border: 1px solid #273043; align-self: flex-end; }
+  .cmsg.assistant { background: #0f1420; border: 1px solid var(--line); align-self: flex-start; }
+  .cmsg.sys { color: var(--dim); font-size: 12px; align-self: center; }
+  .cmsg.err { color: #ff8f93; background: rgba(229,72,77,.08);
+              border: 1px solid rgba(229,72,77,.35); }
+  #chatIn { flex: 1; background: #0f1420; border: 1px solid var(--line);
+            border-radius: 8px; color: var(--txt); padding: 9px 12px;
+            font-size: 13px; min-width: 200px; }
+  #chatIn:focus { outline: none; border-color: var(--blue); }
+  #chatSel { background: #0f1420; border: 1px solid var(--line); color: var(--txt);
+             border-radius: 8px; padding: 7px 10px; font-size: 12px; max-width: 320px; }
   .foot { color: var(--dim); font-size: 11px; margin-top: 24px; }
   .locknote { color: var(--amber); font-size: 12px; }
   .chip.active { border-color: var(--gold); color: var(--gold); }
@@ -107,6 +123,26 @@
       <th>trials</th><th>best DSR</th><th>latest signal</th>
     </tr></thead>
     <tbody id="roster"><tr><td colspan="7" class="ts">loading…</td></tr></tbody>
+  </table>
+
+  <h2>Ask Athena <span class="tv" id="chatMeta">read-only · grounded in the journal · mimo</span></h2>
+  <div class="chat" id="chatMsgs"><div class="cmsg sys">Connecting…</div></div>
+  <div class="controls" style="margin-top:8px">
+    <select id="chatSel" onchange="if(this.value)loadChat(this.value)"></select>
+    <button onclick="newChat()">New chat</button>
+  </div>
+  <div class="controls" style="margin-top:6px">
+    <input id="chatIn" maxlength="4000"
+           placeholder="Ask about trials, readiness, why kronos was demoted…"
+           onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChat();}">
+    <button id="chatBtn" onclick="sendChat()">Send</button>
+  </div>
+
+  <h2>Paper trading <span class="tv" id="paperMeta">live feed · simulated fills</span></h2>
+  <div class="grid" id="paperCards"><div class="card"><div class="v">–</div></div></div>
+  <table style="margin-top:8px">
+    <thead><tr><th>config</th><th>pair</th><th>opened</th><th>closed</th><th>net</th><th>equity</th></tr></thead>
+    <tbody id="paperTrades"><tr><td colspan="6" class="ts">no trades yet</td></tr></tbody>
   </table>
 
   <h2>Controls</h2>
@@ -309,11 +345,106 @@ function renderFeed(rows) {
   }).join('');
 }
 
+// ---------- chat (read-only analyst over the journal) ----------
+let chatSid = localStorage.getItem('athena_chat_sid') || '';
+
+function bubble(role, text) {
+  const d = document.createElement('div');
+  d.className = 'cmsg ' + role;
+  d.textContent = text;
+  const box = document.getElementById('chatMsgs');
+  box.appendChild(d);
+  box.scrollTop = box.scrollHeight;
+  return d;
+}
+function renderMsgs(msgs) {
+  const box = document.getElementById('chatMsgs');
+  box.innerHTML = '';
+  if (!msgs.length) {
+    bubble('sys', 'New conversation — ask anything about the journal, trials, or readiness.');
+    return;
+  }
+  msgs.forEach(m => bubble(m.role === 'user' ? 'user' : 'assistant', m.content));
+}
+async function refreshSessions() {
+  try {
+    const ss = await api('/api/chat/sessions');
+    const sel = document.getElementById('chatSel');
+    sel.innerHTML = '<option value="">— new —</option>' + ss.map(s =>
+      `<option value="${s.id}">${(s.updated || '').slice(5, 16)} · ${(s.preview || s.id).replace(/</g, '&lt;')}</option>`).join('');
+    sel.value = chatSid;
+  } catch (e) { console.error('sessions', e); }
+}
+async function loadChat(sid) {
+  chatSid = sid;
+  localStorage.setItem('athena_chat_sid', sid);
+  try {
+    const msgs = await api('/api/chat/messages?id=' + encodeURIComponent(sid));
+    renderMsgs(msgs);
+  } catch (e) { bubble('err', 'load failed: ' + (e.message || e)); }
+}
+function newChat() {
+  chatSid = '';
+  localStorage.removeItem('athena_chat_sid');
+  document.getElementById('chatSel').value = '';
+  renderMsgs([]);
+  document.getElementById('chatIn').focus();
+}
+async function sendChat() {
+  const inp = document.getElementById('chatIn');
+  const msg = inp.value.trim();
+  if (!msg) return;
+  inp.value = '';
+  bubble('user', msg);
+  const typing = bubble('assistant', '…');
+  const btn = document.getElementById('chatBtn');
+  btn.disabled = true;
+  try {
+    const r = await api('/api/chat', {
+      method: 'POST',
+      body: JSON.stringify({ session_id: chatSid || null, message: msg }),
+    });
+    chatSid = r.session_id;
+    localStorage.setItem('athena_chat_sid', chatSid);
+    typing.textContent = r.reply;
+    refreshSessions();
+  } catch (e) {
+    typing.className = 'cmsg err';
+    typing.textContent = 'error: ' + (e.message || e);
+  } finally {
+    btn.disabled = false;
+    inp.focus();
+  }
+}
+
+// ---------- paper trading (live feed, simulated fills) ----------
+async function loadPaper() {
+  try {
+    const p = await api('/api/paper');
+    document.getElementById('paperMeta').textContent = p.enabled
+      ? `live feed · simulated fills · last bar ${p.last_bar ? p.last_bar.slice(5, 16) : '—'}`
+      : 'disabled in config/paper.yaml';
+    const openN = (p.open || []).length;
+    document.getElementById('paperCards').innerHTML = `
+      <div class="card"><div class="k">paper equity</div><div class="v">${num(p.equity)}</div><div class="s">start ${num(p.equity_start)}</div></div>
+      <div class="card"><div class="k">daily pnl</div><div class="v ${p.daily_pnl < 0 ? 'neg' : (p.daily_pnl > 0 ? 'pos' : '')}">${num(p.daily_pnl)}</div><div class="s">UTC day</div></div>
+      <div class="card"><div class="k">hwm</div><div class="v">${num(p.hwm)}</div></div>
+      <div class="card"><div class="k">open positions</div><div class="v">${openN}</div><div class="s">${(p.configs || []).length} configs</div></div>
+      <div class="card"><div class="k">configs</div><div class="v" style="font-size:13px;line-height:1.5">${(p.configs || []).map(c => c.id).join('<br>')}</div></div>`;
+    const tr = p.recent_trades || [];
+    document.getElementById('paperTrades').innerHTML = tr.length
+      ? tr.map(t => `<tr><td class="kind">${t.cfg_id}</td><td class="ts">${t.pair}</td>
+          <td class="ts">${(t.opened || '').slice(5, 16)}</td><td class="ts">${(t.closed || '').slice(5, 16)}</td>
+          <td class="${t.net < 0 ? 'neg' : 'pos'}">${num(t.net)}</td><td>${num(t.equity_after)}</td></tr>`).join('')
+      : '<tr><td colspan="6" class="ts">no closed trades yet</td></tr>';
+  } catch (e) { console.error('paper', e); }
+}
+
 async function refresh() {
   try {
     const [s, ev] = await Promise.all([api('/api/status'), api('/api/events?limit=40')]);
     renderStatus(s); renderFeed(ev);
-    loadRoster(); // own try/catch inside — never fails the refresh
+    loadRoster(); loadPaper(); // own try/catch inside — never fails the refresh
     document.getElementById('clock').textContent = 'last refresh ' + new Date().toISOString().slice(11, 19) + 'Z';
   } catch (e) {
     document.getElementById('pill').className = 'pill killed';
@@ -342,6 +473,9 @@ async function act(name) {
 
 initChart();
 refresh();
+refreshSessions();
+renderMsgs([]);
+if (chatSid) loadChat(chatSid);
 setInterval(refresh, 5000);
 setInterval(loadBars, 15000);
 </script>
