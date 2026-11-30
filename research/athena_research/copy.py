@@ -162,14 +162,26 @@ def run(show: int) -> int:
 # must additionally pass the daemon's risk gate — that is the plan of
 # record in DESIGN §11.
 #
-# Fill model: signal at T → entry at the OPEN of the next hourly bar
-# (no lookahead), plus fee_bps + slippage_bps per side (memecoin-grade
-# defaults: 50 + 200). Exits: TP hit (assume SL first on the same bar —
-# conservative), SL hit, or max-hold close.
+# Fill model: signal at T → entry at the OPEN of the next bar (no lookup
+# ahead), plus fee + slippage per side. Timeframe by signal age: signals
+# < 12h old replay on 1-MINUTE bars (the researched edge lives in the
+# first ~60 seconds — fomotop.money/guide), older signals fall back to
+# hourly. Exit model = the guide's documented "full-clip" variant:
+# 100% take-profit at +30% with a -20% stop, time cap 60 minutes —
+# explicitly the consistency setup, not the moonbag/trailer (sub-minute
+# floor tightening is not representable on bar data).
+#
+# HONEST LIMIT: this engine tests strategies at bar granularity. It cannot
+# reproduce the ~1s copy-fill edge; that needs tick data + fast execution
+# (later stage, with the transfer-pattern wallet watcher).
 
 GECKO = "https://api.geckoterminal.com/api/v2"
 MEME_FEE_BPS = 50.0
 MEME_SLIP_BPS = 200.0
+FAST_SIGNAL_AGE_S = 12 * 3600
+DEFAULT_TP = 0.30
+DEFAULT_SL = 0.20
+DEFAULT_MAX_HOLD_MIN = 60
 
 
 def system_halted(data_dir: pathlib.Path) -> str | None:
@@ -202,12 +214,18 @@ def resolve_pool(mint: str) -> str | None:
     return data[0]["id"].split("_")[-1]
 
 
-def fetch_ohlcv(pool: str, since_unix: int) -> list[list]:
+def fetch_ohlcv(pool: str, since_unix: int, tf: str = "hour") -> list[list]:
+    """tf: 'hour' | 'minute' (aggregate=1)."""
+    agg = ""
+    after = since_unix - 7200 if tf == "hour" else since_unix - 120
     try:
-        d = _get(f"{GECKO}/networks/solana/pools/{pool}/ohlcv/hour?limit=200&after={since_unix - 7200}")
+        d = _get(
+            f"{GECKO}/networks/solana/pools/{pool}/ohlcv/{tf}"
+            f"?limit=200&after={after}{agg}"
+        )
         pts = d["data"]["attributes"]["ohlcv_list"]
     except Exception:
-        d = _get(f"{GECKO}/networks/solana/pools/{pool}/ohlcv/hour?limit=200")
+        d = _get(f"{GECKO}/networks/solana/pools/{pool}/ohlcv/{tf}?limit=200")
         pts = d["data"]["attributes"]["ohlcv_list"]
     return sorted(pts, key=lambda p: p[0])
 
@@ -217,9 +235,10 @@ def simulate_signal(
     ohlcv: list[list],
     tp_pct: float,
     sl_pct: float,
-    max_hold_h: int,
+    max_hold_bars: int,
     fee_bps: float,
     slip_bps: float,
+    tf: str,
 ) -> dict | None:
     """Replay one buy signal. Returns trade dict or None (can't fill)."""
     t = sig["ts_unix"]
@@ -243,7 +262,7 @@ def simulate_signal(
         if p[2] >= tp:
             exit_px, exit_reason = tp, "tp"
             break
-        if held >= max_hold_h:
+        if held >= max_hold_bars:
             exit_px, exit_reason = p[4], "time"
             break
     if exit_px is None:
@@ -256,11 +275,13 @@ def simulate_signal(
         "trader": sig.get("trader", "?"),
         "token": sig.get("token_mint", "?")[:12],
         "signal_ts": t,
+        "tf": tf,
         "entry_bar": entry_bar[0],
         "entry_px": entry_px,
         "exit_px": exit_px,
         "exit_reason": exit_reason,
-        "hold_hours": held,
+        "hold_bars": held,
+        "hold_min": held * (1 if tf == "minute" else 60),
         "net_pct": round(net_frac * 100, 4),
         "net_usd": round(net_frac * size, 4),
         "size_usd": size,
@@ -317,16 +338,23 @@ def run_mirror(demo: bool, tp: float, sl: float, max_hold: int) -> int:
                 print(f"  {sig.get('id')}: no pool for token — skipped")
                 errors += 1
                 continue
-            ohlcv = fetch_ohlcv(pool, sig["ts_unix"])
-            tr = simulate_signal(sig, ohlcv, tp, sl, max_hold,
-                                 MEME_FEE_BPS, MEME_SLIP_BPS)
+            # timeframe by signal age: recent → minute (the researched edge
+            # lives in the first minutes), old → hour
+            age = int(dt.datetime.now(dt.timezone.utc).timestamp()) - sig["ts_unix"]
+            tf = "minute" if age < FAST_SIGNAL_AGE_S else "hour"
+            tf_min = 1 if tf == "minute" else 60
+            max_bars = max(1, round(max_hold / tf_min))
+            ohlcv = fetch_ohlcv(pool, sig["ts_unix"], tf=tf)
+            tr = simulate_signal(sig, ohlcv, tp, sl, max_bars,
+                                 MEME_FEE_BPS, MEME_SLIP_BPS, tf)
             if tr is None:
                 print(f"  {sig.get('id')}: no fill bars — skipped")
                 errors += 1
                 continue
             trades.append(tr)
-            print(f"  {sig['id']}: {tr['exit_reason']:>9} hold={tr['hold_hours']:>3}h "
-                  f"net={tr['net_pct']:+.2f}% (${tr['net_usd']:+.2f})")
+            print(f"  {sig['id']}: {tr['exit_reason']:>9} tf={tr['tf']:>6} "
+                  f"hold={tr['hold_min']:>4}m net={tr['net_pct']:+.2f}% "
+                  f"(${tr['net_usd']:+.2f})")
         except Exception as e:
             errors += 1
             print(f"  {sig.get('id')}: ERROR {type(e).__name__}: {str(e)[:100]}")
@@ -341,15 +369,17 @@ def run_mirror(demo: bool, tp: float, sl: float, max_hold: int) -> int:
         f"signals: {len(signals)} · trades: {len(trades)} · errors/skips: {errors} · "
         f"demo={demo}",
         f"costs: {MEME_FEE_BPS:.0f}bps fee + {MEME_SLIP_BPS:.0f}bps slip/side · "
-        f"tp=+{tp*100:.0f}% sl=-{sl*100:.0f}% max_hold={max_hold}h",
+        f"exit model = guide full-clip (tp=+{tp*100:.0f}% sl=-{sl*100:.0f}% "
+        f"cap={max_hold}min) · tf by signal age (<12h → 1m, else 1h)",
+        "limit: bar-granularity replay — cannot reproduce the ~1s copy-fill edge",
         "",
-        "| id | trader | entry→exit | hold | reason | net% | net$ |",
-        "|---|---|---|---|---|---|---|",
+        "| id | trader | tf | entry→exit | hold | reason | net% | net$ |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for t in trades:
         lines.append(
-            f"| {t['id']} | {t['trader']} | {t['entry_px']:.6g}→{t['exit_px']:.6g} "
-            f"| {t['hold_hours']}h | {t['exit_reason']} | {t['net_pct']:+.2f} | {t['net_usd']:+.2f} |"
+            f"| {t['id']} | {t['trader']} | {t['tf']} | {t['entry_px']:.6g}→{t['exit_px']:.6g} "
+            f"| {t['hold_min']}m | {t['exit_reason']} | {t['net_pct']:+.2f} | {t['net_usd']:+.2f} |"
         )
     if trades:
         wins = sum(1 for t in trades if t["net_pct"] > 0)

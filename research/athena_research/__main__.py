@@ -428,9 +428,9 @@ def main(argv=None) -> int:
     p.add_argument("--show", type=int, default=15, help="rows to print")
     p.add_argument("--mirror", action="store_true", help="replay copy signals (offline sim)")
     p.add_argument("--demo", action="store_true", help="use labeled synthetic signals (mirror)")
-    p.add_argument("--tp", type=float, default=0.50, help="take-profit fraction (mirror)")
+    p.add_argument("--tp", type=float, default=0.30, help="take-profit fraction (mirror)")
     p.add_argument("--sl", type=float, default=0.20, help="stop-loss fraction (mirror)")
-    p.add_argument("--max-hold", type=int, default=24, help="max hold hours (mirror)")
+    p.add_argument("--max-hold", type=int, default=60, help="max hold MINUTES (mirror)")
 
     args = ap.parse_args(argv)
     ret = {"selftest": cmd_selftest, "download": cmd_download,

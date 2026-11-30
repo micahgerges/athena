@@ -128,6 +128,27 @@ hours — §9).
 CLI (all): `docker compose --profile research run --rm research python -m athena_research <cmd>` —
 `selftest · download · bench · sweep · walkforward · analyze · pbo · readiness · reflect · copy · ledger`.
 
+### Copy intel (from fomotop.money/guide, 2026-10 edition)
+
+Facts that shape the memecoin lane — worth knowing before you suggest changes:
+
+- **FOMO buys are not DEX swaps.** They're signature-based and land on-chain
+  as *airdrop-style transfers* — so the future wallet-watcher must detect
+  that transfer pattern (treat "receive" as buy), not normal DEX buys.
+- **The real edge is speed**: fill ~1s after the leader, before the app's
+  notification wave; it decays within ~60 seconds. Our mirror is a
+  *bar-granularity strategy tester* (1-min bars for recent signals), **not**
+  a latency bot — sub-second copying needs tick data + fast execution
+  (later stage, with keys).
+- **Exit model in use** = their documented "full-clip" variant: 100% TP at
+  +30%, stop −20%, time cap 60min (their moonbag/trailer variant and
+  50-second floor aren't representable on bars).
+- **Trader selection**: conviction over frequency (high-frequency swingers
+  bleed copiers), first-buy basis (no average-down inflation) — our trust
+  prior + FomoTop's ranking already encode this.
+- Their copy-ROI numbers assume exit rules — a straight mirror tests far
+  worse (their words). Trust scorecard = prior, never an instruction.
+
 ## 6. The stats vocabulary (so the numbers mean something)
 
 - **Accuracy / edge** — % of direction calls right, minus the base rate.
