@@ -22,6 +22,7 @@ docker compose --profile research run --rm research python -m athena_research se
 docker compose --profile research run --rm research python -m athena_research download \
     --pair BTC/USD --since 2021-01-01
 docker compose --profile research run --rm research python -m athena_research bench
+docker compose --profile research run --rm research python -m athena_research sweep   # variant grid
 docker compose --profile research run --rm research python -m athena_research ledger --tail 20
 ```
 

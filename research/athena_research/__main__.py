@@ -163,6 +163,18 @@ def cmd_selftest(args) -> int:
         pos48[i + 1] - pos48[i] == 48 for i in range(len(pos48) - 1)
     ))
 
+    # 11) walk-forward window splitting: contiguous, exhaustive, non-overlapping
+    from . import walkforward
+    spans = walkforward.split_windows(51106, 12)
+    check("wf covers exactly", spans[0][0] == 0 and spans[-1][1] == 51106)
+    check("wf contiguous", all(spans[i][1] == spans[i + 1][0] for i in range(len(spans) - 1)))
+    check("wf non-empty", all(b - a >= 100 for a, b in spans))
+    try:
+        walkforward.split_windows(500, 12)
+        check("wf rejects thin data", False)
+    except ValueError:
+        check("wf rejects thin data", True)
+
     if failures:
         print(f"selftest: {len(failures)} FAILED ({failures})")
         return 1
@@ -235,6 +247,22 @@ def cmd_sweep(args) -> int:
     return 0
 
 
+def cmd_walkforward(args) -> int:
+    from . import ledger, walkforward
+
+    failures = walkforward.run(
+        pairs=args.pair,
+        data_dir=ledger.data_dir(),
+        source=args.source,
+        prods=[p for p in args.producers.split(",") if p],
+        horizon=args.horizon,
+        thresholds=[float(x) for x in args.thresholds.split(",")],
+        windows=args.windows,
+    )
+    print(f"walkforward done — {failures} recorded failure(s)")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="athena_research", description="Athena research sidecar")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -266,9 +294,18 @@ def main(argv=None) -> int:
     p.add_argument("--horizons", default=None, help="comma list, e.g. 12,24,48")
     p.add_argument("--thresholds", default=None, help="comma list in trailing-vol units, e.g. 0,0.5,1")
 
+    p = sub.add_parser("walkforward", help="frozen-config replication across contiguous windows")
+    p.add_argument("--pair", action="append", default=["BTC/USDT", "ETH/USDT"])
+    p.add_argument("--source", choices=["binance", "kraken"], default="binance")
+    p.add_argument("--producers", default="mom20,ewma094")
+    p.add_argument("--horizon", type=int, default=48)
+    p.add_argument("--thresholds", default="0,1.0")
+    p.add_argument("--windows", type=int, default=12)
+
     args = ap.parse_args(argv)
     {"selftest": cmd_selftest, "download": cmd_download,
-     "bench": cmd_bench, "ledger": cmd_ledger, "sweep": cmd_sweep}[args.cmd](args)
+     "bench": cmd_bench, "ledger": cmd_ledger, "sweep": cmd_sweep,
+     "walkforward": cmd_walkforward}[args.cmd](args)
     return 0
 
 
