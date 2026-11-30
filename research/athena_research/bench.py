@@ -15,7 +15,7 @@ import pathlib
 import numpy as np
 import pandas as pd
 
-from . import baselines, data, ledger, producers
+from . import backtest, baselines, data, ledger, producers, validation
 
 HORIZON = 12        # hours ahead being predicted
 STRIDE = 24         # >= HORIZON → non-overlapping targets
@@ -84,32 +84,64 @@ def run(
         jobs: dict[str, object] = {}
         for name, fn in baselines.BASELINES.items():
             jobs[name] = lambda bars=bars, fn=fn: fn(bars, horizon)
-        if not wanted or "lightgbm" in wanted:
+
+        # chronos runs ONCE per pair; chronos_flip is its registered negation
+        # (owner hypothesis 2026-11-30: chronos' consistent negative IC may be
+        # a usable inverse signal — tested as its own ledger trial).
+        chronos_cache: dict[str, pd.Series] = {}
+
+        def _chronos_cached() -> pd.Series:
+            if "p" not in chronos_cache:
+                chronos_cache["p"] = producers.chronos_forecast(
+                    bars, horizon, pos, context=CONTEXT
+                )
+            return chronos_cache["p"]
+
+        wanted_names = wanted or ["lightgbm", "kronos", "chronos", "chronos_flip"]
+        if "lightgbm" in wanted_names:
             jobs["lightgbm"] = lambda bars=bars, pos=pos: producers.lgbm_forecast(
                 bars, horizon, pos, train_end=int(n * (1.0 - oos_frac))
             )
-        if not wanted or "kronos" in wanted:
+        if "kronos" in wanted_names:
             jobs["kronos"] = lambda bars=bars, pos=pos: producers.kronos_forecast(
                 bars, horizon, pos, context=CONTEXT
             )
-        if not wanted or "chronos" in wanted:
-            jobs["chronos"] = lambda bars=bars, pos=pos: producers.chronos_forecast(
-                bars, horizon, pos, context=CONTEXT
-            )
+        if "chronos" in wanted_names:
+            jobs["chronos"] = _chronos_cached
+        if "chronos_flip" in wanted_names:
+            jobs["chronos_flip"] = lambda: -_chronos_cached()
+
+        ppy = 365.0 * 24.0 / float(stride)
 
         conn = ledger.connect(data_dir / "ledger.db")
         for name, fn in jobs.items():
             params = {
                 "pair": pair, "h": horizon, "stride": stride, "oos_frac": oos_frac,
                 "start": START, "context": CONTEXT, "source": source,
+                "device": producers.DEVICE,
+                "fee_bps": backtest.FEE_BPS, "slip_bps": backtest.SLIP_BPS,
             }
             try:
                 pred_full = fn()
                 pred = pred_full.reindex(realized.index)  # align to shared origins
                 m = metrics(pred, realized)
+                # trade-level truth: fees+slippage on every round trip
+                trade_m, trade_returns = backtest.simulate(
+                    pred, bars["close"], horizon, periods_per_year=ppy
+                )
+                m.update(trade_m)
+                # Deflated Sharpe with TRUE trial count from the ledger
+                if trade_m.get("trades", 0) >= 10:
+                    n_trials = validation.distinct_trials(conn, name)
+                    dsr = validation.deflated_sharpe(trade_returns, n_trials, ppy)
+                    m["dsr"] = dsr.get("dsr")
+                    m["sr"] = dsr.get("sr")
+                    m["n_trials"] = dsr.get("n_trials")
                 ledger.add(name, params, window, n=m.get("n"), metrics=m, status="ok", conn=conn)
-                print(f"  {name:10s} n={m.get('n')} acc={m.get('accuracy')} "
-                      f"base={m.get('base_rate_up')} edge={m.get('edge_vs_base')} ic={m.get('ic')}",
+                print(f"  {name:12s} n={m.get('n')} acc={m.get('accuracy')} "
+                      f"edge={m.get('edge_vs_base')} ic={m.get('ic')} | "
+                      f"trades={m.get('trades')} exp30={m.get('exp_rtt30')} "
+                      f"dd={m.get('max_dd')} dsr={m.get('dsr')}",
                       flush=True)
                 report_rows.append({"pair": pair, "producer": name, "status": "ok", **m})
             except Exception as e:
@@ -117,7 +149,7 @@ def run(
                 msg = f"{type(e).__name__}: {e}"
                 ledger.add(name, params, window, n=None, metrics=None, status="failed",
                            error=msg[:500], conn=conn)
-                print(f"  {name:10s} FAILED — {msg}", flush=True)
+                print(f"  {name:12s} FAILED — {msg}", flush=True)
                 report_rows.append({"pair": pair, "producer": name, "status": f"failed: {msg}"})
         conn.close()
 
@@ -136,14 +168,24 @@ def _write_report(rows: list[dict], data_dir: pathlib.Path, pairs, stride, horiz
         f"# Athena producer bench — {ts}",
         "",
         f"pairs={pairs} · horizon={horizon}h · stride={stride}h · OOS final {int(OOS_FRAC*100)}% of bars from {START}",
+        f"costs: {backtest.FEE_BPS}bps fee + {backtest.SLIP_BPS}bps slippage per side (RTT {(backtest.FEE_BPS+backtest.SLIP_BPS)*2:.0f}bps) · "
+        "DSR = Deflated Sharpe with true distinct-trial count from the ledger",
         "",
-        "| pair | producer | n | accuracy | base↑ | edge | IC |",
-        "|---|---|---|---|---|---|---|",
+        "| pair | producer | acc | edge | IC | trades | win | exp(RTT) | net | dd | Sharpe | DSR(N) |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
-    for r in sorted(ok, key=lambda x: (-(x.get("ic") or -9), x["pair"])):
+
+    def _dsr_key(x: dict):
+        d = x.get("dsr")
+        return -(d if d is not None else -1.0)
+
+    for r in sorted(ok, key=lambda x: (_dsr_key(x), x["pair"])):
         lines.append(
-            f"| {r['pair']} | {r['producer']} | {r.get('n')} | {r.get('accuracy')} "
-            f"| {r.get('base_rate_up')} | {r.get('edge_vs_base')} | {r.get('ic')} |"
+            f"| {r['pair']} | {r['producer']} | {r.get('accuracy')} | {r.get('edge_vs_base')} "
+            f"| {r.get('ic')} | {r.get('trades', '—')} | {r.get('win_rate', '—')} "
+            f"| {r.get('exp_rtt30', '—')} | {r.get('net_total_rtt30', '—')} "
+            f"| {r.get('max_dd', '—')} | {r.get('sharpe_ann', '—')} "
+            f"| {r.get('dsr', '—')}({r.get('n_trials', '?')}) |"
         )
     if failed:
         lines += ["", "## failures (still count against multiplicity)", ""]

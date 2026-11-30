@@ -19,6 +19,7 @@ def cmd_selftest(args) -> int:
     import pathlib
     import tempfile
 
+    from . import backtest, validation
     from . import baselines, bench, data, ledger, producers
 
     failures = []
@@ -28,10 +29,11 @@ def cmd_selftest(args) -> int:
 
     print("selftest:")
 
-    # 1) synthetic perfect uptrend: every momentum/ewma forecast is positive
-    N = 5000  # must comfortably exceed context + OOS window for origin math
+    # 1) synthetic exponential uptrend (+0.2%/bar — well above the 30bps RTT
+    #    cost floor; a linear drift made 12-bar moves smaller than costs)
+    N = 5000
     idx = pd.date_range("2024-01-01", periods=N, freq="h", tz="UTC")
-    closes = [100.0 + i for i in range(N)]
+    closes = [100.0 * (1.002**i) for i in range(N)]
     bars = pd.DataFrame(
         {
             "open": closes,
@@ -77,7 +79,11 @@ def cmd_selftest(args) -> int:
         saved.insert(0, "ts", saved.index)  # canonical on-disk layout
         data.save(saved, tdp, "TST/USD", 60)
         back = data.load(tdp, "TST/USD", 60)
-        check("parquet roundtrip", len(back) == N and float(back["close"].iloc[-1]) == 100.0 + N - 1.0)
+        check(
+            "parquet roundtrip",
+            len(back) == N
+            and float(back["close"].iloc[-1]) == 100.0 * (1.002 ** (N - 1)),
+        )
 
         # 5) ledger append + read
         rid = ledger.add("selftest", {"x": 1}, ("a", "b"), n=3,
@@ -105,6 +111,39 @@ def cmd_selftest(args) -> int:
     # 7) guarded imports: asking for a producer with deps missing must raise
     #    ProducerError, not crash (verify the class linkage only — deps exist here)
     check("ProducerError type", issubclass(producers.ProducerError, RuntimeError))
+
+    # 8) trade sim on the uptrend: all longs win, costs bite, no drawdown
+    preds_pos = pd.Series(1.0, index=realized.index)
+    tm, trets = backtest.simulate(preds_pos, bars["close"], 12, periods_per_year=8760.0)
+    check("sim trades many", tm.get("trades", 0) > 40, str(tm.get("trades")))
+    check("sim uptrend win=1", tm.get("win_rate") == 1.0, str(tm))
+    check(
+        "sim costs reduce exp",
+        (tm.get("exp_rtt30") or 0) < (tm.get("cost_curve", {}).get("0", {}).get("exp") or 0),
+        f"exp30={tm.get('exp_rtt30')} curve0={tm.get('cost_curve', {}).get('0')}",
+    )
+    check("sim zero dd on uptrend", tm.get("max_dd") == 0.0, str(tm.get("max_dd")))
+
+    # 9) DSR sanity: in [0,1], rises with edge at fixed N, and multiplicity
+    #    (more trials for the SAME returns) must lower it
+    rng = np.random.default_rng(0)
+    noise = rng.normal(0, 1, 400)
+    d_noise = validation.deflated_sharpe(noise, 1)
+    d_edge = validation.deflated_sharpe(noise + 0.3, 1)
+    check("dsr bounds", 0.0 <= (d_noise.get("dsr") or -1) <= 1.0, str(d_noise))
+    check(
+        "dsr rises with edge",
+        (d_edge.get("dsr") or 0) > (d_noise.get("dsr") or -1),
+        f"noise={d_noise.get('dsr')} edge={d_edge.get('dsr')}",
+    )
+    d_many = validation.deflated_sharpe(noise + 0.3, 25)
+    check(
+        "dsr penalizes multiplicity",
+        (d_many.get("dsr") or 0) < (d_edge.get("dsr") or 1),
+        f"N=1 {d_edge.get('dsr')} vs N=25 {d_many.get('dsr')}",
+    )
+    d_const = validation.deflated_sharpe(np.full(50, 0.01), 1)
+    check("dsr zero-var handled", d_const.get("dsr") is None, str(d_const))
 
     if failures:
         print(f"selftest: {len(failures)} FAILED ({failures})")
