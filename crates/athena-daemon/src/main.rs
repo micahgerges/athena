@@ -988,7 +988,6 @@ fn main() -> Result<()> {
             }
         }
         Cmd::Summary { print, send_now } => {
-            let ctx = load_ctx(&cli.config_dir, &cli.data_dir)?;
             let today = Utc::now().date_naive().to_string();
             let msg = summary::build(&cli.config_dir, &cli.data_dir, &today);
             if print {

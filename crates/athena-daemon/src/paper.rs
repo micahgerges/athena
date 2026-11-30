@@ -16,6 +16,7 @@ use athena_core::{AccountState, OrderIntent, Side};
 use chrono::{TimeZone, Utc};
 use rusqlite::{params, Connection};
 use serde::Deserialize;
+use serde_json::json;
 use std::fs;
 use std::path::Path;
 
@@ -313,6 +314,21 @@ fn fmt_ms(ms: i64) -> String {
         .unwrap_or_default()
 }
 
+/// Latest hourly close for a pair from bars.db (mark-to-market source).
+fn latest_close(bars_db: &Path, pair: &str) -> Option<f64> {
+    let conn = Connection::open_with_flags(
+        bars_db,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .ok()?;
+    conn.query_row(
+        "SELECT close FROM bars WHERE pair=?1 AND interval=60 ORDER BY time DESC LIMIT 1",
+        params![pair],
+        |r| r.get(0),
+    )
+    .ok()
+}
+
 // ---------------------------------------------------------------- signals
 
 /// Replicates research baselines on a close series (index = bar order).
@@ -581,22 +597,49 @@ pub fn status_payload(data_dir: &Path, cfg_file: &PaperFile) -> serde_json::Valu
         Ok(s) => {
             let equity = s.equity(cfg_file.equity_usd);
             let hwm = s.hwm(cfg_file.equity_usd);
+            // mark-to-market: open positions valued at the newest live close
+            let mut unrealized = 0.0;
+            let mut open_detail: Vec<serde_json::Value> = Vec::new();
+            for o in s.open_positions() {
+                let pair = o["pair"].as_str().unwrap_or("");
+                let qty = o["qty"].as_f64().unwrap_or(0.0);
+                let entry = o["entry_px"].as_f64().unwrap_or(0.0);
+                let mut row = o.clone();
+                if let Some(cur) = latest_close(&data_dir.join("bars.db"), pair) {
+                    let u = (cur - entry) * qty;
+                    unrealized += u;
+                    row["now_px"] = json!(cur);
+                    row["unreal"] = json!(round2(u));
+                    row["unreal_pct"] = json!(if entry > 0.0 {
+                        round2((cur - entry) / entry * 100.0)
+                    } else {
+                        0.0
+                    });
+                }
+                open_detail.push(row);
+            }
             serde_json::json!({
                 "enabled": cfg_file.enabled,
                 "equity": equity,
+                "equity_marked": round2(equity + unrealized),
+                "unrealized": round2(unrealized),
                 "equity_start": cfg_file.equity_usd,
                 "hwm": hwm,
                 "daily_pnl": s.daily_net_pnl(),
                 "configs": cfg_file.configs.iter().map(|c| serde_json::json!({
                     "id": c.id, "pair": c.pair, "producer": c.producer,
-                    "horizon": c.horizon, "k": c.k
+                    "horizon": c.horizon, "k": c.k, "gate": c.gate
                 })).collect::<Vec<_>>(),
-                "open": s.open_positions(),
+                "open": open_detail,
                 "recent_trades": s.recent_trades(8),
                 "last_bar": s.last_bar().map(fmt_ms),
             })
         }
     }
+}
+
+fn round2(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
 }
 
 #[cfg(test)]

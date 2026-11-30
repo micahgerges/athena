@@ -142,8 +142,12 @@
   <h2>Paper trading <span class="tv" id="paperMeta">live feed · simulated fills</span></h2>
   <div class="grid" id="paperCards"><div class="card"><div class="v">–</div></div></div>
   <table style="margin-top:8px">
+    <thead><tr><th>config</th><th>pair</th><th>qty</th><th>entry</th><th>now</th><th>unreal $</th><th>unreal %</th><th>age</th></tr></thead>
+    <tbody id="paperOpen"><tr><td colspan="8" class="ts">no open positions</td></tr></tbody>
+  </table>
+  <table style="margin-top:8px">
     <thead><tr><th>config</th><th>pair</th><th>opened</th><th>closed</th><th>net</th><th>equity</th></tr></thead>
-    <tbody id="paperTrades"><tr><td colspan="6" class="ts">no trades yet</td></tr></tbody>
+    <tbody id="paperTrades"><tr><td colspan="6" class="ts">no closed trades yet</td></tr></tbody>
   </table>
 
   <h2>Copy pipeline <span class="tv" id="copyMeta">keyless · trust prior</span></h2>
@@ -444,12 +448,26 @@ async function loadPaper() {
       ? `live feed · simulated fills · last bar ${p.last_bar ? p.last_bar.slice(5, 16) : '—'}`
       : 'disabled in config/paper.yaml';
     const openN = (p.open || []).length;
+    const marked = p.equity_marked ?? p.equity;
+    const unrl = p.unrealized ?? 0;
     document.getElementById('paperCards').innerHTML = `
-      <div class="card"><div class="k">paper equity</div><div class="v">${num(p.equity)}</div><div class="s">start ${num(p.equity_start)}</div></div>
-      <div class="card"><div class="k">daily pnl</div><div class="v ${p.daily_pnl < 0 ? 'neg' : (p.daily_pnl > 0 ? 'pos' : '')}">${num(p.daily_pnl)}</div><div class="s">UTC day</div></div>
+      <div class="card"><div class="k">equity (marked)</div><div class="v ${marked < p.equity_start ? 'neg' : (marked > p.equity_start ? 'pos' : '')}">${num(marked)}</div><div class="s">realized ${num(p.equity)} · start ${num(p.equity_start)}</div></div>
+      <div class="card"><div class="k">unrealized</div><div class="v ${unrl < 0 ? 'neg' : (unrl > 0 ? 'pos' : '')}">${num(unrl)}</div><div class="s">open positions, live mark</div></div>
+      <div class="card"><div class="k">daily pnl (realized)</div><div class="v ${p.daily_pnl < 0 ? 'neg' : (p.daily_pnl > 0 ? 'pos' : '')}">${num(p.daily_pnl)}</div><div class="s">UTC day</div></div>
       <div class="card"><div class="k">hwm</div><div class="v">${num(p.hwm)}</div></div>
-      <div class="card"><div class="k">open positions</div><div class="v">${openN}</div><div class="s">${(p.configs || []).length} configs</div></div>
-      <div class="card"><div class="k">configs</div><div class="v" style="font-size:13px;line-height:1.5">${(p.configs || []).map(c => c.id).join('<br>')}</div></div>`;
+      <div class="card"><div class="k">open positions</div><div class="v">${openN}</div><div class="s">${(p.configs || []).length} configs · 48h holds</div></div>`;
+    const now = Date.now();
+    document.getElementById('paperOpen').innerHTML = openN
+      ? p.open.map(o => {
+          const ageH = Math.floor((now - new Date(o.entry_bar).getTime()) / 36e5);
+          return `<tr><td class="kind">${o.cfg_id}</td><td class="ts">${o.pair}</td>
+            <td class="ts">${Number(o.qty).toFixed(6)}</td><td>${num(o.entry_px)}</td>
+            <td>${o.now_px != null ? num(o.now_px) : '–'}</td>
+            <td class="${(o.unreal ?? 0) < 0 ? 'neg' : 'pos'}">${o.unreal != null ? num(o.unreal) : '–'}</td>
+            <td class="${(o.unreal_pct ?? 0) < 0 ? 'neg' : 'pos'}">${o.unreal_pct != null ? num(o.unreal_pct) + '%' : '–'}</td>
+            <td class="ts">${ageH}h / 48h</td></tr>`;
+        }).join('')
+      : '<tr><td colspan="8" class="ts">no open positions</td></tr>';
     const tr = p.recent_trades || [];
     document.getElementById('paperTrades').innerHTML = tr.length
       ? tr.map(t => `<tr><td class="kind">${t.cfg_id}</td><td class="ts">${t.pair}</td>
