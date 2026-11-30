@@ -1,16 +1,36 @@
-# Signal producers — M0 placeholder. M1 registers the roster; each entry gets
-# a bench slot (walk-forward vs baselines) before it can carry weight.
-# Rule: producers propose numbers; they never execute.
+# The model roster — dashboard source of truth AND the registry whose ids
+# must match ledger producer names (sweep/bench write trials against these).
+# status: active | reference | candidate | leader | demoted | bench
 producers:
-  - id: ewma_baseline
-    enabled: true
-    role: baseline        # the bar everyone must beat
-  - id: kronos
-    enabled: false        # M1: patch eval-mode bug, then bench
-    role: path_vol_rank
-  - id: chronos2
-    enabled: false        # M1: ranges/distributions
-    role: ranges
-  - id: lightgbm_rank
-    enabled: false        # M1: trained on our bars
+  - id: ewma094
+    role: baseline
+    purpose: "RiskMetrics EWMA drift forecast — the bar every model must beat"
+    status: active
+  - id: mom20
+    role: baseline
+    purpose: "20-bar momentum — strongest BTC baseline, candidate signal"
+    status: active
+  - id: rev5
+    role: baseline
+    purpose: "5-bar mean reversion — strongest IC baseline, candidate signal"
+    status: active
+  - id: mom1
+    role: baseline
+    purpose: "last-bar continuation — reference (weak on BTC)"
+    status: reference
+  - id: lightgbm
     role: direction
+    purpose: "gradient boosting on our own bars (single-fit; walk-forward retrain planned M2)"
+    status: candidate
+  - id: kronos
+    role: feature
+    purpose: "candlestick foundation model — demoted to vol/rank FEATURES, not standalone signals (2026-11-30)"
+    status: demoted
+  - id: chronos
+    role: ranges
+    purpose: "Amazon TSFM — carries a stable INVERSE signal (IC −0.03..−0.05)"
+    status: bench
+  - id: chronos_flip
+    role: signal
+    purpose: "negated chronos — registered owner hypothesis; current DSR leader, still net-negative after costs"
+    status: leader

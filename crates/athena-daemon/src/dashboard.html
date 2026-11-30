@@ -56,6 +56,12 @@
   td.kind { color: var(--blue); font-weight: 600; white-space: nowrap; }
   td.ts { color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
   td.payload { color: var(--txt); word-break: break-word; max-width: 480px; }
+  td.pp { color: var(--dim); max-width: 420px; }
+  .st { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px;
+        border: 1px solid var(--line); color: var(--dim); white-space: nowrap; }
+  .st.leader { color: var(--green); border-color: rgba(63,185,111,.5); }
+  .st.active { color: var(--blue); border-color: rgba(91,157,255,.45); }
+  .st.candidate { color: var(--amber); border-color: rgba(217,164,65,.45); }
   .foot { color: var(--dim); font-size: 11px; margin-top: 24px; }
   .locknote { color: var(--amber); font-size: 12px; }
   .chip.active { border-color: var(--gold); color: var(--gold); }
@@ -93,6 +99,15 @@
 
   <h2>Risk envelope <span class="locknote" id="lockNote"></span></h2>
   <div class="limits" id="limits"></div>
+
+  <h2>Model roster <span class="tv" id="rosterMeta"></span></h2>
+  <table>
+    <thead><tr>
+      <th>model</th><th>role</th><th>what it does</th><th>state</th>
+      <th>trials</th><th>best DSR</th><th>latest signal</th>
+    </tr></thead>
+    <tbody id="roster"><tr><td colspan="7" class="ts">loading…</td></tr></tbody>
+  </table>
 
   <h2>Controls</h2>
   <div class="controls">
@@ -213,6 +228,32 @@ async function api(path, opts = {}) {
 
 function pct(x) { return (x * 100).toFixed(x * 100 % 1 === 0 ? 0 : 1) + '%'; }
 function num(x) { return Number(x).toFixed(2); }
+function fmt4(x) { return (x === null || x === undefined) ? '—' : Number(x).toFixed(4); }
+
+async function loadRoster() {
+  try {
+    const rows = await api('/api/producers');
+    const tb = document.getElementById('roster');
+    tb.innerHTML = rows.map(r => {
+      const st = (r.status || '').toLowerCase();
+      const lat = r.latest
+        ? `acc ${fmt4(r.latest.accuracy)} · ic ${fmt4(r.latest.ic)} · exp/trade ${fmt4(r.latest.exp_rtt30)}`
+        : '—';
+      return `<tr>
+        <td class="kind">${r.id}</td>
+        <td class="ts">${r.role}</td>
+        <td class="pp">${r.purpose}</td>
+        <td><span class="st ${st}">${r.status}</span></td>
+        <td class="ts">${r.runs}</td>
+        <td>${fmt4(r.best_dsr)}</td>
+        <td class="ts">${lat}</td>
+      </tr>`;
+    }).join('');
+    document.getElementById('rosterMeta').textContent = `${rows.length} registered · live from data/ledger.db`;
+  } catch (e) {
+    console.error('roster', e);
+  }
+}
 
 function renderStatus(s) {
   const pill = document.getElementById('pill');
@@ -272,6 +313,7 @@ async function refresh() {
   try {
     const [s, ev] = await Promise.all([api('/api/status'), api('/api/events?limit=40')]);
     renderStatus(s); renderFeed(ev);
+    loadRoster(); // own try/catch inside — never fails the refresh
     document.getElementById('clock').textContent = 'last refresh ' + new Date().toISOString().slice(11, 19) + 'Z';
   } catch (e) {
     document.getElementById('pill').className = 'pill killed';

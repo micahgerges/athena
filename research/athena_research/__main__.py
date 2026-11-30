@@ -20,7 +20,7 @@ def cmd_selftest(args) -> int:
     import tempfile
 
     from . import backtest, validation
-    from . import baselines, bench, data, ledger, producers
+    from . import baselines, bench, data, ledger, producers, sweep
 
     failures = []
 
@@ -145,6 +145,24 @@ def cmd_selftest(args) -> int:
     d_const = validation.deflated_sharpe(np.full(50, 0.01), 1)
     check("dsr zero-var handled", d_const.get("dsr") is None, str(d_const))
 
+    # 10) sweep helpers: ex-ante threshold + non-overlapping horizon stride
+    toy_idx = pd.date_range("2024-06-01", periods=3, freq="h", tz="UTC")
+    p_toy = pd.Series([0.01, 0.002, -0.05], index=toy_idx)
+    v_toy = pd.Series([0.005, 0.005, 0.005], index=toy_idx)
+    pm = sweep.apply_threshold(p_toy, v_toy, 0.5)  # thr = 0.0025
+    check("thr keeps strong", float(pm.iloc[0]) == 0.01, str(pm.tolist()))
+    check("thr zeros weak", float(pm.iloc[1]) == 0.0, str(pm.tolist()))
+    check("thr preserves sign", float(pm.iloc[2]) == -0.05, str(pm.tolist()))
+    check("thr k0 passthrough", sweep.apply_threshold(p_toy, v_toy, 0.0).equals(p_toy))
+    pm_warm = sweep.apply_threshold(
+        p_toy, pd.Series([np.nan, np.nan, np.nan], index=toy_idx), 0.5
+    )
+    check("thr warmup NaN masks out", float(pm_warm.iloc[0]) == 0.0, str(pm_warm.tolist()))
+    pos48 = bench.origin_positions(N, 48, 48, 0.30)
+    check("sweep stride==h non-overlap", all(
+        pos48[i + 1] - pos48[i] == 48 for i in range(len(pos48) - 1)
+    ))
+
     if failures:
         print(f"selftest: {len(failures)} FAILED ({failures})")
         return 1
@@ -198,6 +216,25 @@ def cmd_ledger(args) -> int:
     return 0
 
 
+def cmd_sweep(args) -> int:
+    from . import ledger, sweep
+    from . import data as d
+
+    prods = args.producers.split(",") if args.producers else None
+    horizons = [int(x) for x in args.horizons.split(",")] if args.horizons else None
+    thresholds = [float(x) for x in args.thresholds.split(",")] if args.thresholds else None
+    failures = sweep.run(
+        pairs=args.pair,
+        data_dir=ledger.data_dir(),
+        source=args.source,
+        prods=prods,
+        horizons=horizons,
+        thresholds=thresholds,
+    )
+    print(f"sweep done — {failures} recorded failure(s)")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="athena_research", description="Athena research sidecar")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -222,9 +259,16 @@ def main(argv=None) -> int:
     p = sub.add_parser("ledger", help="show recent trials")
     p.add_argument("--tail", type=int, default=20)
 
+    p = sub.add_parser("sweep", help="registered variant grid: hold × threshold × model")
+    p.add_argument("--pair", action="append", default=["BTC/USDT", "ETH/USDT"])
+    p.add_argument("--source", choices=["binance", "kraken"], default="binance")
+    p.add_argument("--producers", default=None, help="subset of: mom20,rev5,ewma094,chronos,chronos_flip")
+    p.add_argument("--horizons", default=None, help="comma list, e.g. 12,24,48")
+    p.add_argument("--thresholds", default=None, help="comma list in trailing-vol units, e.g. 0,0.5,1")
+
     args = ap.parse_args(argv)
     {"selftest": cmd_selftest, "download": cmd_download,
-     "bench": cmd_bench, "ledger": cmd_ledger}[args.cmd](args)
+     "bench": cmd_bench, "ledger": cmd_ledger, "sweep": cmd_sweep}[args.cmd](args)
     return 0
 
 

@@ -444,6 +444,133 @@ async fn h_chart_lib() -> impl IntoResponse {
     )
 }
 
+// ---------------------------------------------------------------- producers
+
+#[derive(serde::Deserialize)]
+struct ProducerEntry {
+    id: String,
+    role: String,
+    purpose: String,
+    status: String,
+}
+
+#[derive(serde::Deserialize)]
+struct ProducersFile {
+    producers: Vec<ProducerEntry>,
+}
+
+struct LedgerStats {
+    runs: u32,
+    last_run: String,
+    last_status: String,
+    latest: Option<serde_json::Value>,
+    best_dsr: Option<f64>,
+}
+
+fn roster_row(
+    id: &str,
+    role: &str,
+    purpose: &str,
+    status: &str,
+    stats: &HashMap<String, LedgerStats>,
+) -> serde_json::Value {
+    let s = stats.get(id);
+    let latest = s.and_then(|x| x.latest.as_ref());
+    json!({
+        "id": id,
+        "role": role,
+        "purpose": purpose,
+        "status": status,
+        "runs": s.map(|x| x.runs).unwrap_or(0),
+        "last_run": s.map(|x| x.last_run.clone()).unwrap_or_default(),
+        "last_status": s.map(|x| x.last_status.clone()).unwrap_or_default(),
+        "best_dsr": s.and_then(|x| x.best_dsr),
+        "latest": latest.map(|v| json!({
+            "accuracy": v.get("accuracy").and_then(|x| x.as_f64()),
+            "ic": v.get("ic").and_then(|x| x.as_f64()),
+            "edge": v.get("edge_vs_base").and_then(|x| x.as_f64()),
+            "exp_rtt30": v.get("exp_rtt30").and_then(|x| x.as_f64()),
+            "dsr": v.get("dsr").and_then(|x| x.as_f64()),
+            "trades": v.get("trades").and_then(|x| x.as_i64()),
+            "win_rate": v.get("win_rate").and_then(|x| x.as_f64()),
+        })),
+    })
+}
+
+/// Roster (config) + live trial stats (data/ledger.db) — the dashboard's
+/// "what's running, what for, how's it doing" panel.
+async fn h_producers(State(app): State<Arc<App>>) -> impl IntoResponse {
+    let roster: Vec<ProducerEntry> = fs::read_to_string(app.config_dir.join("producers.yaml"))
+        .ok()
+        .and_then(|raw| serde_yaml::from_str::<ProducersFile>(&raw).ok())
+        .map(|f| f.producers)
+        .unwrap_or_default();
+
+    let mut stats: HashMap<String, LedgerStats> = HashMap::new();
+    let ledger_path = app.data_dir.join("ledger.db");
+    if ledger_path.exists() {
+        if let Ok(conn) = rusqlite::Connection::open(&ledger_path) {
+            if let Ok(mut stmt) =
+                conn.prepare("SELECT producer, ts, status, metrics FROM runs ORDER BY id DESC")
+            {
+                let rows = stmt.query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, Option<String>>(3)?,
+                    ))
+                });
+                if let Ok(rows) = rows {
+                    for (prod, ts, status, mjson) in rows.flatten() {
+                        let e = stats.entry(prod).or_insert_with(|| LedgerStats {
+                            runs: 0,
+                            last_run: String::new(),
+                            last_status: String::new(),
+                            latest: None,
+                            best_dsr: None,
+                        });
+                        e.runs += 1;
+                        if e.last_run.is_empty() {
+                            e.last_run = ts;
+                            e.last_status = status;
+                        }
+                        if let Some(j) = mjson {
+                            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&j) {
+                                if e.latest.is_none() {
+                                    e.latest = Some(v.clone());
+                                }
+                                if let Some(d) = v.get("dsr").and_then(|x| x.as_f64()) {
+                                    if e.best_dsr.map(|b| d > b).unwrap_or(true) {
+                                        e.best_dsr = Some(d);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut out: Vec<serde_json::Value> = roster
+        .iter()
+        .map(|e| roster_row(&e.id, &e.role, &e.purpose, &e.status, &stats))
+        .collect();
+    for id in stats.keys() {
+        if !roster.iter().any(|r| r.id == *id) {
+            out.push(roster_row(
+                id,
+                "—",
+                "ledger trial not present in config/producers.yaml",
+                "unlisted",
+                &stats,
+            ));
+        }
+    }
+    Json(out).into_response()
+}
+
 async fn h_notify(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -481,6 +608,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/rearm", post(h_rearm))
         .route("/api/notify", post(h_notify))
         .route("/api/bars", get(h_bars))
+        .route("/api/producers", get(h_producers))
         .route("/vendor/lightweight-charts.js", get(h_chart_lib))
         .with_state(app)
 }
