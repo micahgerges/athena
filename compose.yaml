@@ -52,9 +52,14 @@ services:
     environment:
       # cpu (default) | cuda — only with the CUDA-built image + GPU handoff
       ATHENA_DEVICE: ${ATHENA_DEVICE:-cpu}
+    env_file:
+      - ./secrets/.env   # ATHENA_LLM_* for the reflection loop (and dashboard token)
     volumes:
       - ./data:/app/data
       - ./config:/app/config:ro
+    # reaches simurg:8900 (opencode-go LLM proxy) for the reflection loop
+    networks:
+      - jarvis-opencode
 
   # GPU-window variant — same image tag (build it with
   # ATHENA_TORCH_INDEX=cu124), requests the NVIDIA GPU, ATHENA_DEVICE=cuda.
@@ -67,6 +72,10 @@ services:
       # chronos-2 burned 6.78GB at chunk 48 on the 8GB card — bind it down
       ATHENA_CHRONOS_CHUNK: "12"
       PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+    env_file:
+      - ./secrets/.env
+    networks:
+      - jarvis-opencode
     deploy:
       resources:
         reservations:

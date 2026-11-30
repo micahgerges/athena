@@ -193,6 +193,49 @@ def cmd_selftest(args) -> int:
     except SystemExit:
         check("gate unknown rejected", True)
 
+    # 13) reflection: JSON parsing + rules merge + digest construction
+    from . import reflect as rf
+
+    good = '{"post_mortem":"x","rules":[{"rule":"R1","rationale":"why"}],"hypotheses":[]}'
+    check("reflect parses raw", rf.parse_response(good)["post_mortem"] == "x")
+    check("reflect strips fences",
+          rf.parse_response("```json\n" + good + "\n```")["rules"][0]["rule"] == "R1")
+    try:
+        rf.parse_response('{"post_mortem":"x"}')
+        check("reflect rejects missing keys", False)
+    except ValueError:
+        check("reflect rejects missing keys", True)
+    merged = rf.merge_rules(
+        [{"rule": "Trade only with the trend", "times_reinforced": 1}],
+        [{"rule": "trade only with the trend!"}], "T2")
+    check("rules reinforce repeats", merged[0]["times_reinforced"] == 2, str(merged))
+    capped = rf.merge_rules([], [{"rule": f"rule-{i}"} for i in range(15)], "T")
+    check("rules capped", len(capped) <= rf.RULES_CAP, str(len(capped)))
+
+    # 14) PBO: a config that beats everything in-sample AND oos → PBO 0
+    from . import pbo as pbo_mod
+
+    matrix = {
+        "A": {i: 0.05 for i in range(12)},
+        "B": {i: 0.01 for i in range(12)},
+        "C": {i: -0.02 for i in range(12)},
+    }
+    r_pbo = pbo_mod.cscv_pbo(matrix, 12)
+    check("pbo in bounds", r_pbo["pbo"] is not None and 0.0 <= r_pbo["pbo"] <= 1.0, str(r_pbo))
+    check("pbo dominated config = 0", r_pbo["pbo"] == 0.0, str(r_pbo))
+
+    # 15) readiness gates flip correctly on synthetic pooled stats
+    from . import readiness as rd
+
+    ok_pool = {"net": 0.7, "wexp": 0.003, "pos_windows": 10, "windows": 12,
+               "best_dsr": 0.96, "per_window": [{"exp_rtt30": 0.01}] * 12}
+    g_ok = {k: v for k, v in rd.evaluate(ok_pool).items() if not k.startswith("_")}
+    check("readiness passes strong pool", all(g_ok.values()), str(g_ok))
+    bad_pool = {"net": -0.1, "wexp": -0.001, "pos_windows": 5, "windows": 12,
+                "best_dsr": 0.1, "per_window": [{"exp_rtt30": -0.01}] * 12}
+    g_bad = {k: v for k, v in rd.evaluate(bad_pool).items() if not k.startswith("_")}
+    check("readiness fails weak pool", not all(g_bad.values()))
+
     if failures:
         print(f"selftest: {len(failures)} FAILED ({failures})")
         return 1
@@ -282,6 +325,24 @@ def cmd_walkforward(args) -> int:
     return 0
 
 
+def cmd_reflect(args) -> int:
+    from . import reflect
+
+    return reflect.run(digest_only=args.digest_only)
+
+
+def cmd_readiness(args) -> int:
+    from . import readiness
+
+    return readiness.run(pairs=args.pair)
+
+
+def cmd_pbo(args) -> int:
+    from . import pbo
+
+    return pbo.run(pairs=args.pair)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="athena_research", description="Athena research sidecar")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -323,11 +384,21 @@ def main(argv=None) -> int:
     p.add_argument("--gates", default="none,sma200,sma100",
                    help="regime gates: none | sma200 (primary) | sma100")
 
+    p = sub.add_parser("reflect", help="LLM post-mortem over the journal (reads, never acts)")
+    p.add_argument("--digest-only", action="store_true", help="print the digest, no LLM call")
+
+    p = sub.add_parser("readiness", help="DESIGN §7 gates → READY / NOT READY")
+    p.add_argument("--pair", action="append", default=None)
+
+    p = sub.add_parser("pbo", help="CSCV probability of backtest overfitting")
+    p.add_argument("--pair", action="append", default=None)
+
     args = ap.parse_args(argv)
-    {"selftest": cmd_selftest, "download": cmd_download,
-     "bench": cmd_bench, "ledger": cmd_ledger, "sweep": cmd_sweep,
-     "walkforward": cmd_walkforward}[args.cmd](args)
-    return 0
+    ret = {"selftest": cmd_selftest, "download": cmd_download,
+           "bench": cmd_bench, "ledger": cmd_ledger, "sweep": cmd_sweep,
+           "walkforward": cmd_walkforward, "reflect": cmd_reflect,
+           "readiness": cmd_readiness, "pbo": cmd_pbo}[args.cmd](args)
+    return ret if isinstance(ret, int) else 0
 
 
 if __name__ == "__main__":

@@ -209,7 +209,7 @@ it never bypasses sizing. Copy-lag is assumed and modeled — the scorecard uses
 | **M0** ✅ | repo, crates, compose, journal, risk gate + kill switch, USB restore drill | restore drill passes |
 | **M0.5/0.6** ✅ | dashboard, LAN access, Signal notifier (dry-run), TradingView charts | HTTP smoke + DRY_SEND logged |
 | **M1** ✅ (2026-11-30) | data plane (Binance dumps → Parquet), baselines, Kronos+Chronos+LightGBM benched, trial ledger | producer ranking known — **baselines beat all models; nobody survives 30bps at 12h; chronos_flip = DSR leader** |
-| **M2** ⏳ | cost-aware sweep, walk-forward + PBO, reflection loop v1 | any combo with positive exp after costs + DSR bar; reflection rules journaled |
+| **M2** ✅ (2026-11-30) | cost-aware sweep, walk-forward + PBO + readiness, reflection loop v1 | any combo with positive exp after costs + DSR bar; reflection rules journaled — **verdict: NOT READY (correctly); PBO BTC 0.36/ETH 0.77; reflection live on mimo** |
 | **M3** | paper BTC/ETH, alerts, LLM conversation over journal | readiness score (§7) = PASS |
 | **M4** | $50 live, majors only | execution-quality gate → owner go/no-go |
 | **M5** | scale stake → memecoin copy-mirroring lane | owner go/no-go |

@@ -106,8 +106,9 @@ def run(
                             )
                             # identical params per (k, gate) — validation adds no trials
                             params = {
-                                "walkforward": True, "producer": producer, "h": horizon,
-                                "k": k, "gate": gate, "source": source, "start": START,
+                                "walkforward": True, "pair": pair, "producer": producer,
+                                "h": horizon, "k": k, "gate": gate, "source": source,
+                                "start": START,
                                 "fee_bps": backtest.FEE_BPS, "slip_bps": backtest.SLIP_BPS,
                             }
                             met: dict = dict(tm)
@@ -134,8 +135,8 @@ def run(
                         except Exception as e:
                             failures += 1
                             msg = f"{type(e).__name__}: {e}"[:500]
-                            ledger.add(producer, {"walkforward": True, "h": horizon,
-                                                  "k": k, "gate": gate},
+                            ledger.add(producer, {"walkforward": True, "pair": pair,
+                                                  "h": horizon, "k": k, "gate": gate},
                                        window, status="failed", error=msg, conn=conn)
                             log(f"  {pair} {producer} k={k} {gate} win{wi} FAILED — {msg}", flush=True)
     conn.close()

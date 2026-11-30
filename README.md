@@ -5,12 +5,13 @@ A portable, self-improving crypto trading **harness**: deterministic Rust core
 baselines + LLM reasoning), append-only evidence journal, and a bounded
 self-improvement loop. The LLM reasons, learns, and explains — it never executes.
 
-**Status: M2 in progress** — M0 (harness skeleton, risk gate, kill switch,
-journal, restore drill), M0.5/0.6 (dashboard + TradingView charts + Signal
-notifier), M1 (Parquet data plane, baseline suite, Kronos/Chronos/LightGBM
-bench, trial ledger, producer ranking) all shipped. First cost-aware verdict:
-*nobody survives 30bps round-trip at 12h yet* — chronos_flip is the DSR
-leader; the variant sweep hunts combinations that survive costs.
+**Status: M2 complete** — cost model + trade-level backtest + Deflated Sharpe,
+variant sweep (13/48 positive after costs), 12-window walk-forward (only
+`ETH·mom20·48h·k1` survives history at +74% pooled), pre-registered regime-gate
+trial (failed honestly), CSCV-PBO, DESIGN §7 readiness score (NOT READY — as it
+should be), and the **reflection loop v1 live on mimo via the opencode API**
+(post-mortem + distilled rules + registered hypotheses, read-only). No live
+money anywhere; paper trading (real markets, simulated fills) is M3.
 
 ## Layout
 
