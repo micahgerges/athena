@@ -1,3 +1,4 @@
+# Athena stack — athena (Rust daemon + dashboard) + research (Python sidecar).
 services:
   athena:
     build: .
@@ -35,11 +36,19 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  # Python research sidecar (M1): Kraken→Parquet data plane, baselines,
+  # Kronos/Chronos/LightGBM benches, trial ledger. CPU-only — never touches
+  # the DI GPU. Profile-gated: only runs when explicitly asked:
+  #   docker compose --profile research run --rm research \
+  #     python -m athena_research bench
+  research:
+    build: ./research
+    image: athena-research:0.1.0
+    profiles: ["research"]
+    volumes:
+      - ./data:/app/data
+      - ./config:/app/config:ro
+
 networks:
   jarvis-opencode:
     external: true
-
-# Python research sidecar (M1): Kronos/Chronos inference, training, validation.
-# research:
-#   build: ./research
-#   profiles: ["research"]

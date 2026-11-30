@@ -1,0 +1,193 @@
+"""CLI: selftest | download | bench | ledger
+
+    python -m athena_research selftest
+    python -m athena_research download --pair BTC/USD --pair ETH/USD --since 2021-01-01
+    python -m athena_research bench
+    python -m athena_research ledger --tail 20
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+
+import numpy as np
+import pandas as pd
+
+
+def cmd_selftest(args) -> int:
+    """No network, no torch — pure logic checks. Runs before any bench."""
+    import pathlib
+    import tempfile
+
+    from . import baselines, bench, data, ledger, producers
+
+    failures = []
+
+    def check(name, cond, detail=""):
+        (print(f"  PASS {name}") if cond else (failures.append(name), print(f"  FAIL {name} {detail}")))
+
+    print("selftest:")
+
+    # 1) synthetic perfect uptrend: every momentum/ewma forecast is positive
+    N = 5000  # must comfortably exceed context + OOS window for origin math
+    idx = pd.date_range("2024-01-01", periods=N, freq="h", tz="UTC")
+    closes = [100.0 + i for i in range(N)]
+    bars = pd.DataFrame(
+        {
+            "open": closes,
+            "high": [c + 1 for c in closes],
+            "low": [c - 1 for c in closes],
+            "close": closes,
+            "volume": [10.0] * N,
+        },
+        index=idx,
+    )
+    check("ewma uptrend positive", bool((baselines.ewma_forecast(bars, 12).iloc[100:] > 0).all()))
+    check("mom20 uptrend positive", bool((baselines.momentum_forecast(bars, 12).iloc[100:] > 0).all()))
+    check("rev5 uptrend negative", bool((baselines.reversal_forecast(bars, 12).iloc[100:] < 0).all()))
+
+    # 2) metrics: perfect prediction scores acc=1, ic=1 — on RETURNS, not prices
+    pos = bench.origin_positions(len(bars), 12, 24, 0.30)
+    fwd = bars["close"].shift(-12) / bars["close"] - 1.0
+    realized = pd.Series(fwd.to_numpy()[[p for p in pos]], index=pd.Index([bars.index[p] for p in pos]))
+    m = bench.metrics(realized, realized)  # predict exactly the outcome
+    check("metrics acc=1", m.get("accuracy") == 1.0, str(m))
+    check("metrics ic=1", m.get("ic") == 1.0, str(m))
+
+    # 2b) sign discipline on data with BOTH directions (the base=1.0 trap:
+    #     realized must be forward RETURNS — price would be all-positive)
+    closes2 = 100 + 10 * np.sin(2 * np.pi * np.arange(N) / 48) + 0.001 * np.arange(N)
+    fwd2 = pd.Series(closes2, index=idx).shift(-12) / pd.Series(closes2, index=idx) - 1.0
+    r2 = pd.Series(fwd2.to_numpy()[[p for p in pos]], index=pd.Index([idx[p] for p in pos]))
+    mn = bench.metrics(-r2, r2)  # perfectly WRONG predictor
+    check("metrics wrong-pred acc=0", mn.get("accuracy") == 0.0, str(mn))
+    check("metrics wrong-pred ic=-1", mn.get("ic") == -1.0, str(mn))
+    check("base_rate strictly between 0 and 1", 0.0 < mn.get("base_rate_up", 0.5) < 1.0, str(mn))
+
+    # 3) origins: stride >= horizon, within bounds
+    check("origins stride>=h", all(
+        pos[i + 1] - pos[i] >= 12 for i in range(len(pos) - 1)
+    ))
+    check("origins fit", pos[-1] + 12 < len(bars) and len(pos) > 50, f"n={len(pos)}")
+
+    # 4) parquet roundtrip
+    with tempfile.TemporaryDirectory() as td:
+        tdp = pathlib.Path(td)
+        saved = bars.copy()
+        saved.insert(0, "ts", saved.index)  # canonical on-disk layout
+        data.save(saved, tdp, "TST/USD", 60)
+        back = data.load(tdp, "TST/USD", 60)
+        check("parquet roundtrip", len(back) == N and float(back["close"].iloc[-1]) == 100.0 + N - 1.0)
+
+        # 5) ledger append + read
+        rid = ledger.add("selftest", {"x": 1}, ("a", "b"), n=3,
+                         metrics={"acc": 0.5}, status="ok", conn=ledger.connect(tdp / "ledger.db"))
+        conn = ledger.connect(tdp / "ledger.db")
+        rows = ledger.tail(5, conn=conn)
+        check("ledger append/read", any(r["id"] == rid for r in rows))
+        conn.close()
+
+    # 6) kraken cursor normalization
+    check("cursor ms→s", data.norm_cursor(1764454800000) == 1764454800)
+    check("cursor s passthrough", data.norm_cursor(1764454800) == 1764454800)
+    check("pair code", data.pair_code("BTC/USD") == "XBTUSD")
+
+    # 6b) binance helpers
+    check("binance symbol", data.binance_symbol("BTC/USDT") == "BTCUSDT")
+    check("norm_time ms passthrough", data.norm_time(1609459200000) == 1609459200000)
+    check("norm_time µs→ms", data.norm_time(1735689600000000) == 1735689600000)
+    m = data.month_range("2021-01-01", "2021-03-31")
+    check("month_range explicit", m == ["2021-01", "2021-02", "2021-03"], str(m))
+    m_def = data.month_range("2021-01-01")
+    now_month = pd.Timestamp.now(tz="UTC").strftime("%Y-%m")
+    check("month_range excludes current", m_def[-1] < now_month, str(m_def[-3:]))
+
+    # 7) guarded imports: asking for a producer with deps missing must raise
+    #    ProducerError, not crash (verify the class linkage only — deps exist here)
+    check("ProducerError type", issubclass(producers.ProducerError, RuntimeError))
+
+    if failures:
+        print(f"selftest: {len(failures)} FAILED ({failures})")
+        return 1
+    print("selftest: all passed")
+    return 0
+
+
+def cmd_download(args) -> int:
+    from . import data as d
+    from . import ledger
+
+    ddir = ledger.data_dir()
+    for pair in args.pair:
+        if args.source == "binance":
+            print(f"downloading {pair} @{args.interval}m from binance dumps since {args.since} …")
+            df = d.fetch_binance(pair, since=args.since, until=args.until, interval_min=args.interval)
+        else:
+            print(f"downloading {pair} @{args.interval}m from kraken since {args.since} …")
+            df = d.fetch_all(pair, interval_min=args.interval, since=args.since)
+        path = d.save(df, ddir, pair, args.interval, source=args.source)
+        print(f"  saved {len(df)} bars → {path}")
+    return 0
+
+
+def cmd_bench(args) -> int:
+    from . import bench as b
+    from . import data as d
+    from . import ledger
+
+    only = args.producers.split(",") if args.producers else None
+    failures = b.run(
+        pairs=args.pair,
+        data_dir=ledger.data_dir(),
+        only=only,
+        stride=args.stride,
+        horizon=args.horizon,
+        oos_frac=args.oos,
+        source=args.source,
+    )
+    print(f"bench done — {failures} recorded failure(s)")
+    return 0
+
+
+def cmd_ledger(args) -> int:
+    from . import ledger
+
+    for r in ledger.tail(args.tail):
+        met = r.get("metrics") or ""
+        print(f"#{r['id']} {r['ts']} {r['producer']:10s} {r['status']:6s} n={r.get('n')} {met[:120]}"
+              + (f" err={r['error'][:100]}" if r.get("error") else ""))
+    return 0
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="athena_research", description="Athena research sidecar")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("selftest", help="logic checks, no network")
+
+    p = sub.add_parser("download", help="market klines → Parquet (binance dumps | kraken API)")
+    p.add_argument("--pair", action="append", required=True)
+    p.add_argument("--since", default="2021-01-01")
+    p.add_argument("--until", default=None, help="optional end (YYYY-MM-DD)")
+    p.add_argument("--interval", type=int, default=60)
+    p.add_argument("--source", choices=["binance", "kraken"], default="binance")
+
+    p = sub.add_parser("bench", help="producers vs baselines on shared origins")
+    p.add_argument("--pair", action="append", default=["BTC/USDT", "ETH/USDT"])
+    p.add_argument("--source", choices=["binance", "kraken"], default="binance")
+    p.add_argument("--producers", default=None, help="subset: lightgbm,kronos,chronos (baselines always run)")
+    p.add_argument("--stride", type=int, default=24)
+    p.add_argument("--horizon", type=int, default=12)
+    p.add_argument("--oos", type=float, default=0.30)
+
+    p = sub.add_parser("ledger", help="show recent trials")
+    p.add_argument("--tail", type=int, default=20)
+
+    args = ap.parse_args(argv)
+    {"selftest": cmd_selftest, "download": cmd_download,
+     "bench": cmd_bench, "ledger": cmd_ledger}[args.cmd](args)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
