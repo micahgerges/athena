@@ -237,13 +237,14 @@ def chronos_forecast(
     ctx = np.stack(
         [close[max(0, t - context + 1) : t + 1] for t in origins]
     )  # ragged → shorter contexts for early origins (all ≥72 warmup rows)
-    # Chunked inference: one 639-wide batch OOM-killed python at 18GB RSS
-    # (2026-11-30) — bound activations to CHUNK rows at a time.
-    CHUNK = 48
+    # Chunked inference: 639-wide OOM'd python at 18GB on CPU (2026-11-30),
+    # chunk 48 OOM'd CUDA at 6.78GB (chronos-2 GPU activations) — tune per
+    # device: ATHENA_CHRONOS_CHUNK (cpu default 48, gpu runs use 12).
+    chunk = max(1, int(os.environ.get("ATHENA_CHRONOS_CHUNK", "48")))
     lasts = []
     with torch.inference_mode():
-        for s in range(0, len(origins), CHUNK):
-            ctx_t = torch.from_numpy(ctx[s : s + CHUNK])
+        for s in range(0, len(origins), chunk):
+            ctx_t = torch.from_numpy(ctx[s : s + chunk])
             out = pipeline.predict(ctx_t, prediction_length=h, num_samples=num_samples)
             lasts.append(_chronos_last(out, h))
     last = torch.cat(lasts, dim=0)  # predicted price at t+h, per origin

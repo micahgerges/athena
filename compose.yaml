@@ -56,6 +56,28 @@ services:
       - ./data:/app/data
       - ./config:/app/config:ro
 
+  # GPU-window variant — same image tag (build it with
+  # ATHENA_TORCH_INDEX=cu124), requests the NVIDIA GPU, ATHENA_DEVICE=cuda.
+  # ONLY while DI's llama-server is paused — see research/README.md § GPU.
+  research-gpu:
+    image: athena-research:0.1.0
+    profiles: ["research-gpu"]
+    environment:
+      ATHENA_DEVICE: cuda
+      # chronos-2 burned 6.78GB at chunk 48 on the 8GB card — bind it down
+      ATHENA_CHRONOS_CHUNK: "12"
+      PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    volumes:
+      - ./data:/app/data
+      - ./config:/app/config:ro
+
 networks:
   jarvis-opencode:
     external: true
