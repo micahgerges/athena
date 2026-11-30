@@ -111,7 +111,7 @@ fn secret_value(name: &str) -> Result<String, String> {
             return Ok(v);
         }
     }
-    if let Ok(raw) = fs::read_to_string("/app/secrets/.env") {
+    if let Ok(raw) = fs::read_to_string("/app/.env") {
         for line in raw.lines() {
             if let Some(rest) = line.strip_prefix(&format!("{name}=")) {
                 let v = rest.trim();
@@ -121,7 +121,7 @@ fn secret_value(name: &str) -> Result<String, String> {
             }
         }
     }
-    Err(format!("{name} not configured (secrets/.env)"))
+    Err(format!("{name} not configured (.env)"))
 }
 
 fn is_base58(s: &str) -> bool {

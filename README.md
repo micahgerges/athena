@@ -23,7 +23,8 @@ crates/
   athena-daemon/    CLI: status | pause | resume | kill | heartbeat
 config/             risk.yaml, venues.yaml, producers.yaml, llm.yaml (no secrets)
 data/               state.db, state.json, KILL flag, market/ — THE BRAIN (backed up)
-secrets/            .env (gitignored)
+.env                root-level secrets: dashboard token, LLM_*, HELIUS_API_KEY,
+                    FOMOAPI_KEY (gitignored; .env.example = committed shape)
 scripts/            backup.sh, restore-drill.sh
 research/           Python sidecar (M1): model training/inference, validation
 ```
@@ -40,7 +41,7 @@ docker compose exec athena athena status
 
 # dashboard — http://192.168.0.100:7788/ from any device on your LAN
 # (read-only open; pause/resume/kill buttons need the token from
-#  secrets/.env — the browser prompts once)
+#  .env — the browser prompts once)
 curl http://192.168.0.100:7788/api/status
 
 # controls (CLI, any of these)

@@ -8,7 +8,7 @@
 /backups/
 
 # Secrets
-/secrets/.env
+.env
 *.pem
 *.key
 

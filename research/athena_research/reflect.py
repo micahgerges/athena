@@ -164,8 +164,8 @@ def llm_call(digest: str) -> tuple[dict, str]:
     key = env.get("LLM_KEY", "")
     model = env.get("LLM_MODEL", "")
     if not (base and key and model):
-        # fall back to reading secrets/.env directly (compose env_file absent)
-        for line in pathlib.Path("/app/secrets/.env").read_text().splitlines() if pathlib.Path("/app/secrets/.env").exists() else []:
+        # fall back to reading root .env directly (compose env_file absent)
+        for line in pathlib.Path("/app/.env").read_text().splitlines() if pathlib.Path("/app/.env").exists() else []:
             if "=" not in line or line.startswith("#"):
                 continue
             k, _, v = line.partition("=")

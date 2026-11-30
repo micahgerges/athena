@@ -222,7 +222,7 @@ Facts that shape the memecoin lane — worth knowing before you suggest changes:
   → restic hook commented in-script → `scripts/restore-drill.sh` must pass
   before you trust any backup. Move = git clone + restore + reconcile with
   exchange before first order.
-- **Secrets**: only `secrets/.env` (gitignored): dashboard token, LLM
+- **Secrets**: only `.env` (gitignored): dashboard token, LLM
   key/base/model. Never printed, never committed.
 
 ## 11. Data layout — "the brain"

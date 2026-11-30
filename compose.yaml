@@ -23,7 +23,7 @@ services:
     volumes:
       - ./config:/app/config:ro
       - ./data:/app/data
-      - ./secrets:/app/secrets:ro
+      - ./.env:/app/.env:ro
       # Read-only anchor shared from JARVIS: approved-owner Signal UUID so
       # alerts reach the same thread hermes' turn-done plugin texts.
       # (HOST path is /bulk/jarvis — /jarvis only exists inside containers,
@@ -55,7 +55,7 @@ services:
       # cpu (default) | cuda — only with the CUDA-built image + GPU handoff
       TORCH_DEVICE: ${TORCH_DEVICE:-cpu}
     env_file:
-      - ./secrets/.env   # LLM_* for the reflection loop (and dashboard token)
+      - ./.env   # LLM_* for the reflection loop (and dashboard token)
     volumes:
       - ./data:/app/data
       - ./config:/app/config:ro
@@ -75,7 +75,7 @@ services:
       CHRONOS_CHUNK: "12"
       PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
     env_file:
-      - ./secrets/.env
+      - ./.env
     networks:
       - jarvis-opencode
     deploy:

@@ -62,7 +62,7 @@ fn valid_sid(sid: &str) -> bool {
 
 fn read_secrets() -> std::collections::HashMap<String, String> {
     let mut out = std::collections::HashMap::new();
-    if let Ok(raw) = fs::read_to_string("/app/secrets/.env") {
+    if let Ok(raw) = fs::read_to_string("/app/.env") {
         for line in raw.lines() {
             if line.starts_with('#') || !line.contains('=') {
                 continue;

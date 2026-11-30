@@ -214,10 +214,10 @@ struct App {
     token: Option<String>,
 }
 
-/// Controls need a token: env var wins, else secrets/.env. No token = GETs
+/// Controls need a token: env var wins, else root .env. No token = GETs
 /// work, POSTs are locked (fail closed, never open controls on a LAN).
 fn resolve_token() -> Option<String> {
-    if let Ok(v) = fs::read_to_string("/app/secrets/.env") {
+    if let Ok(v) = fs::read_to_string("/app/.env") {
         for line in v.lines() {
             if let Some(rest) = line.strip_prefix("DASHBOARD_TOKEN=") {
                 let t = rest.trim().trim_matches('"').to_string();
