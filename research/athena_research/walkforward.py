@@ -24,7 +24,9 @@ DEFAULT_HORIZON = 48
 DEFAULT_THRESHOLDS = [0.0, 1.0]
 DEFAULT_WINDOWS = 12
 DEFAULT_GATES = ["none", "sma200", "sma100"]  # sma200 = primary declared trial
-GATE_WINDOWS = {"none": None, "sma200": 200, "sma100": 100}
+# sma4800 = 200 *days* on hourly bars — the corrected regime filter
+# (declared 2026-11-30 after the 8-day "sma200" design flaw failed)
+GATE_WINDOWS = {"none": None, "sma200": 200, "sma100": 100, "sma4800": 4800}
 
 
 def split_windows(n: int, windows: int) -> list[tuple[int, int]]:

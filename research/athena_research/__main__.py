@@ -343,6 +343,12 @@ def cmd_pbo(args) -> int:
     return pbo.run(pairs=args.pair)
 
 
+def cmd_analyze(_args) -> int:
+    from . import analyze
+
+    return analyze.run()
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="athena_research", description="Athena research sidecar")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -393,11 +399,14 @@ def main(argv=None) -> int:
     p = sub.add_parser("pbo", help="CSCV probability of backtest overfitting")
     p.add_argument("--pair", action="append", default=None)
 
+    p = sub.add_parser("analyze", help="registered-hypothesis analyses (sweep DSR vs walkforward)")
+
     args = ap.parse_args(argv)
     ret = {"selftest": cmd_selftest, "download": cmd_download,
            "bench": cmd_bench, "ledger": cmd_ledger, "sweep": cmd_sweep,
            "walkforward": cmd_walkforward, "reflect": cmd_reflect,
-           "readiness": cmd_readiness, "pbo": cmd_pbo}[args.cmd](args)
+           "readiness": cmd_readiness, "pbo": cmd_pbo,
+           "analyze": cmd_analyze}[args.cmd](args)
     return ret if isinstance(ret, int) else 0
 
 
