@@ -35,8 +35,23 @@ pub struct PaperCfg {
     pub k: f64,
     #[serde(default = "d_pos_frac")]
     pub position_frac: f64,
+    /// Stop distance used BOTH by the risk gate (sizing) and as the live
+    /// stop-loss of the exit policy — one number, one truth.
     #[serde(default = "d_stop")]
     pub stop_distance_frac: f64,
+    // ---- dynamic exit policy (defaults are provisional; every variant is
+    //      a registered config and can be walk-forward-tested offline) ----
+    #[serde(default = "d_tp")]
+    pub tp: f64,
+    #[serde(default = "d_trail_act")]
+    pub trail_activate: f64,
+    #[serde(default = "d_trail_pct")]
+    pub trail_pct: f64,
+    #[serde(default = "d_true")]
+    pub signal_flip_exit: bool,
+    /// The old fixed hold, DEMOTED to a disaster backstop.
+    #[serde(default = "d_max_hold")]
+    pub max_hold_h: i64,
 }
 
 fn d_producer() -> String {
@@ -47,6 +62,21 @@ fn d_pos_frac() -> f64 {
 }
 fn d_stop() -> f64 {
     0.04
+}
+fn d_tp() -> f64 {
+    0.08
+}
+fn d_trail_act() -> f64 {
+    0.04
+}
+fn d_trail_pct() -> f64 {
+    0.10
+}
+fn d_true() -> bool {
+    true
+}
+fn d_max_hold() -> i64 {
+    168
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -59,6 +89,10 @@ pub struct PaperFile {
     pub fee_bps: f64,
     #[serde(default = "d_slip")]
     pub slippage_bps: f64,
+    /// LLM position review each bar: the model may EXIT (de-risk) only —
+    /// never open anything, never touch the gate. Failures = hold.
+    #[serde(default)]
+    pub llm_review: bool,
     #[serde(default)]
     pub configs: Vec<PaperCfg>,
 }
@@ -83,6 +117,7 @@ impl PaperFile {
                 equity_usd: d_equity(),
                 fee_bps: d_fee(),
                 slippage_bps: d_slip(),
+                llm_review: false,
                 configs: vec![],
             })
     }
@@ -127,6 +162,8 @@ impl PaperStore {
              );",
         )
         .map_err(|e| e.to_string())?;
+        // additive migration (harmless if the column already exists)
+        let _ = conn.execute("ALTER TABLE trades ADD COLUMN reason TEXT", []);
         Ok(Self { conn })
     }
 
@@ -226,19 +263,21 @@ impl PaperStore {
         costs: f64,
         net: f64,
         equity_after: f64,
+        reason: &str,
     ) -> Result<i64, String> {
         let now = Utc::now().to_rfc3339();
         self.conn
             .execute(
                 "INSERT INTO trades
                  (cfg_id,pair,qty,entry_px,exit_px,entry_bar_ms,exit_bar_ms,
-                  gross,costs,net,equity_after,opened_ts,closed_ts)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+                  gross,costs,net,equity_after,opened_ts,closed_ts,reason)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
                 params![
                     cfg_id, pair, qty, entry_px, exit_px, entry_bar_ms, exit_bar_ms,
                     gross, costs, net, equity_after,
                     fmt_ms(entry_bar_ms),
-                    now
+                    now,
+                    reason
                 ],
             )
             .map_err(|e| e.to_string())?;
@@ -257,10 +296,10 @@ impl PaperStore {
     }
 
     pub fn recent_trades(&self, limit: u32) -> Vec<serde_json::Value> {
-        let mut stmt = match self
-            .conn
-            .prepare("SELECT cfg_id,pair,net,gross,costs,entry_px,exit_px,opened_ts,closed_ts,equity_after FROM trades ORDER BY id DESC LIMIT ?1")
-        {
+        let mut stmt = match self.conn.prepare(
+            "SELECT cfg_id,pair,net,gross,costs,entry_px,exit_px,opened_ts,closed_ts,equity_after,reason
+             FROM trades ORDER BY id DESC LIMIT ?1",
+        ) {
             Ok(s) => s,
             Err(_) => return vec![],
         };
@@ -277,6 +316,7 @@ impl PaperStore {
                     "opened": r.get::<_, String>(7)?,
                     "closed": r.get::<_, String>(8)?,
                     "equity_after": r.get::<_, f64>(9)?,
+                    "reason": r.get::<_, Option<String>>(10)?.unwrap_or_default(),
                 }))
             })
             .ok();
@@ -356,6 +396,16 @@ pub fn trailing_vol(closes: &[f64], i: usize, h: usize, window: usize) -> f64 {
     var.sqrt()
 }
 
+/// Raw producer forecast (no threshold, no gate) — used for entry AND the
+/// signal-flip exit (the producer that got us in says leave).
+pub fn raw_signal(closes: &[f64], i: usize, h: usize, producer: &str) -> f64 {
+    match producer {
+        "mom20" => mom20(closes, i),
+        "ewma094" => ewma094(closes, i, h),
+        _ => 0.0,
+    }
+}
+
 /// Research parity: |signal| ≥ k × trailing vol (k=0 → no filter), producer
 /// + regime gate dispatch, then long-only.
 pub fn entry_signal(
@@ -366,11 +416,7 @@ pub fn entry_signal(
     producer: &str,
     gate: &str,
 ) -> f64 {
-    let raw = match producer {
-        "mom20" => mom20(closes, i),
-        "ewma094" => ewma094(closes, i, h),
-        _ => return 0.0, // unknown producer → never trades
-    };
+    let raw = raw_signal(closes, i, h, producer);
     if raw <= 0.0 {
         return 0.0;
     }
@@ -418,6 +464,145 @@ pub fn passes_gate(closes: &[f64], i: usize, gate: &str) -> bool {
     }
     let mean = closes[i + 1 - w..=i].iter().sum::<f64>() / w as f64;
     closes[i] > mean
+}
+
+// ---------------------------------------------------------------- exits
+
+struct Exit {
+    px: f64,
+    reason: String,
+}
+
+/// Deterministic dynamic-exit policy, evaluated every new bar:
+/// stop → take-profit → trailing → signal-flip → max-hold backstop.
+/// Returns RAW market prices; the close block charges round-trip costs
+/// exactly once (research parity with backtest.simulate).
+fn check_exit(
+    bars: &[(i64, f64)],
+    i: usize,
+    pos: &PaperPosition,
+    cfg: &PaperCfg,
+    newest_ms: i64,
+    raw: f64,
+) -> Option<Exit> {
+    let now_close = bars[i].1;
+    let entry = pos.entry_px;
+
+    // stop: close at/below → exit AT the close (gap = worse than the stop
+    // price, which is the honest fill)
+    if now_close <= entry * (1.0 - cfg.stop_distance_frac) {
+        return Some(Exit {
+            px: now_close,
+            reason: format!("sl {:+.1}%", (now_close / entry - 1.0) * 100.0),
+        });
+    }
+    // take-profit: close at/above → exit AT the tp line (limit fill)
+    if now_close >= entry * (1.0 + cfg.tp) {
+        return Some(Exit {
+            px: entry * (1.0 + cfg.tp),
+            reason: format!("tp {:+.0}%", cfg.tp * 100.0),
+        });
+    }
+    // trailing stop off the peak close since entry (armed after trail_activate)
+    if let Some(eidx) = bars.iter().position(|(t, _)| *t == pos.entry_bar_ms) {
+        let peak = bars[eidx..=i]
+            .iter()
+            .map(|(_, c)| *c)
+            .fold(f64::MIN, f64::max);
+        let gain = (peak - entry) / entry;
+        if gain >= cfg.trail_activate && now_close <= peak * (1.0 - cfg.trail_pct) {
+            return Some(Exit {
+                px: now_close,
+                reason: format!(
+                    "trail peak {:+.1}% -> {:+.1}%",
+                    gain * 100.0,
+                    (now_close / entry - 1.0) * 100.0
+                ),
+            });
+        }
+    }
+    // signal flip: the producer that entered says the thesis is gone
+    if cfg.signal_flip_exit && raw <= 0.0 {
+        return Some(Exit {
+            px: now_close,
+            reason: format!("signal_flip ({raw:+.5})"),
+        });
+    }
+    // max-hold: disaster backstop (the old fixed hold, demoted to backstop)
+    if newest_ms - pos.entry_bar_ms >= cfg.max_hold_h * 3_600_000 {
+        return Some(Exit {
+            px: now_close,
+            reason: format!("max_hold {}h", cfg.max_hold_h),
+        });
+    }
+    None
+}
+
+const EXIT_SYSTEM: &str = "You are the exit reviewer for ONE open paper position in a \
+trading harness. Each bar you receive the position context. Decide: EXIT now (de-risk) or HOLD. \
+Exit only on a concrete thesis break visible in the data (momentum reversed, sustained adverse \
+drift toward the stop, regime deterioration). Prefer HOLD when uncertain — a premature exit \
+costs as much as a late one. You can never open or modify positions. \
+Respond with JSON only: {\"action\": \"hold\" or \"exit\", \"reason\": \"under 10 words\"}.";
+
+/// Best-effort peak gain since entry (review context only).
+fn peak_gain_pct(bars: &[(i64, f64)], pos: &PaperPosition, i: usize) -> f64 {
+    match bars.iter().position(|(t, _)| *t == pos.entry_bar_ms) {
+        Some(eidx) => {
+            let peak = bars[eidx..=i]
+                .iter()
+                .map(|(_, c)| *c)
+                .fold(f64::MIN, f64::max);
+            (peak - pos.entry_px) / pos.entry_px * 100.0
+        }
+        None => 0.0,
+    }
+}
+
+fn parse_exit_verdict(text: &str) -> Option<String> {
+    let t = text
+        .trim()
+        .trim_start_matches("```json")
+        .trim_start_matches("```")
+        .trim_end_matches("```");
+    let start = t.find('{')?;
+    let end = t.rfind('}')?;
+    let v: serde_json::Value = serde_json::from_str(&t[start..=end]).ok()?;
+    if v.get("action").and_then(|a| a.as_str()) == Some("exit") {
+        let reason = v
+            .get("reason")
+            .and_then(|r| r.as_str())
+            .unwrap_or("llm review")
+            .chars()
+            .take(60)
+            .collect::<String>();
+        Some(format!("llm_exit: {reason}"))
+    } else {
+        None
+    }
+}
+
+/// LLM review gate — may only EXIT (de-risk). Any failure (network, parse,
+/// garbage output) = HOLD: fail toward holding, never toward acting.
+#[allow(clippy::too_many_arguments)]
+fn llm_exit_review(
+    pos: &PaperPosition,
+    cfg: &PaperCfg,
+    bars: &[(i64, f64)],
+    i: usize,
+    raw: f64,
+    age_h: i64,
+) -> Option<Exit> {
+    let now_close = bars[i].1;
+    let unreal = (now_close / pos.entry_px - 1.0) * 100.0;
+    let ctx = format!(
+        "position {} on {}\nentry {:.4} · now {:.4} · unrealized {:+.2}% · age {}h (backstop {}h)\npeak gain since entry {:+.2}% · stop -{:.1}% · tp +{:.0}%\nproducer signal now: {:+.5} (positive = thesis intact)",
+        cfg.id, cfg.pair, pos.entry_px, now_close, unreal, age_h, cfg.max_hold_h,
+        peak_gain_pct(bars, pos, i), cfg.stop_distance_frac * 100.0, cfg.tp * 100.0, raw
+    );
+    let reply = crate::chat::simple_completion(EXIT_SYSTEM, &ctx).ok()?;
+    let reason = parse_exit_verdict(&reply)?;
+    Some(Exit { px: now_close, reason })
 }
 
 // ---------------------------------------------------------------- tick
@@ -489,12 +674,19 @@ pub fn tick(
         let i = closes.len() - 1;
         let now_close = closes[i];
 
-        // ---- exits first (time-based, always allowed — de-risk only)
+        // ---- exits: dynamic policy (stop → tp → trail → flip → backstop),
+        //      then LLM review (may only exit). Costs charged ONCE below.
         if let Some(pos) = store.position(&cfg.id) {
-            let target_ms = pos.entry_bar_ms + (cfg.horizon as i64) * 3_600_000;
-            if newest_ms >= target_ms {
-                let exit_px = now_close * (1.0 - cost_rt / 2.0);
-                let gross = (exit_px - pos.entry_px) * pos.qty;
+            let raw = raw_signal(&closes, i, cfg.horizon, &cfg.producer);
+            let mut exit = check_exit(&bars, i, &pos, cfg, newest_ms, raw);
+            if exit.is_none() && cfg_file.llm_review {
+                let age_h = (newest_ms - pos.entry_bar_ms) / 3_600_000;
+                exit = llm_exit_review(&pos, cfg, &bars, i, raw, age_h);
+            }
+            if let Some(ex) = exit {
+                // single explicit cost charge — exact parity with the
+                // research backtest (entry/exit prices are RAW market)
+                let gross = (ex.px - pos.entry_px) * pos.qty;
                 let costs = pos.entry_px * pos.qty * cost_rt;
                 let net = gross - costs;
                 let mut equity = store.equity(cfg_file.equity_usd) + net;
@@ -506,14 +698,14 @@ pub fn tick(
                 store.set_hwm(hwm)?;
                 store.close_position(&cfg.id)?;
                 store.record_trade(
-                    &cfg.id, &cfg.pair, pos.qty, pos.entry_px, exit_px,
+                    &cfg.id, &cfg.pair, pos.qty, pos.entry_px, ex.px,
                     pos.entry_bar_ms, newest_ms, gross, costs, net, equity,
+                    &ex.reason,
                 )?;
-                let ev = format!(
-                    "{} CLOSED qty={:.6} net={:.4} equity={:.2}",
-                    cfg.id, pos.qty, net, equity
-                );
-                events.push(format!("paper_close: {ev}"));
+                events.push(format!(
+                    "paper_close {}: {} qty={:.6} net={:.4} equity={:.2}",
+                    cfg.id, ex.reason, pos.qty, net, equity
+                ));
                 continue; // one action per cfg per bar
             }
         }
@@ -572,7 +764,9 @@ pub fn tick(
             athena_risk::RiskVerdict::Reduce(n) => n,
             _ => intent.notional,
         };
-        let entry_px = now_close * (1.0 + cost_rt / 2.0);
+        // RAW market price — round-trip costs are charged once, at close
+        // (exact parity with the research backtest.simulate)
+        let entry_px = now_close;
         let qty = notional / entry_px;
         store.open_position(&PaperPosition {
             cfg_id: cfg.id.clone(),
@@ -740,13 +934,104 @@ mod tests {
 
         store.set_equity(1010.0).unwrap();
         store
-            .record_trade("t", "ETH/USD", 0.5, 100.0, 120.0, 0, 172_800_000,
-                           10.0, 0.4, 9.6, 1010.0)
+            .record_trade(
+                "t", "ETH/USD", 0.5, 100.0, 120.0, 0, 172_800_000,
+                10.0, 0.4, 9.6, 1010.0, "tp test",
+            )
             .unwrap();
         store.close_position("t").unwrap();
         assert!(store.position("t").is_none());
         assert!((store.equity(0.0) - 1010.0).abs() < 1e-6);
         assert_eq!(store.recent_trades(5).len(), 1);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn tcfg() -> PaperCfg {
+        PaperCfg {
+            id: "t".into(),
+            pair: "ETH/USD".into(),
+            producer: "mom20".into(),
+            gate: "none".into(),
+            horizon: 48,
+            k: 1.0,
+            position_frac: 0.25,
+            stop_distance_frac: 0.05,
+            tp: 0.08,
+            trail_activate: 0.04,
+            trail_pct: 0.10,
+            signal_flip_exit: true,
+            max_hold_h: 168,
+        }
+    }
+
+    fn tpos(entry_bar: i64) -> PaperPosition {
+        PaperPosition {
+            cfg_id: "t".into(),
+            pair: "ETH/USD".into(),
+            qty: 1.0,
+            entry_px: 90.0,
+            entry_bar_ms: entry_bar,
+            notional: 90.0,
+        }
+    }
+
+    #[test]
+    fn exit_policy_paths() {
+        let cfg = tcfg();
+        let h = 3_600_000i64;
+
+        // stop: close at/below -5% → exit AT the close (gap-honest)
+        let bars = vec![(0, 90.0), (h, 85.0)];
+        let ex = check_exit(&bars, 1, &tpos(0), &cfg, h, 0.5).unwrap();
+        assert!(ex.reason.starts_with("sl"), "{}", ex.reason);
+        assert!((ex.px - 85.0).abs() < 1e-9);
+
+        // take-profit: close ≥ +8% → exit AT the tp line (raw price)
+        let bars = vec![(0, 90.0), (h, 98.0)];
+        let ex = check_exit(&bars, 1, &tpos(0), &cfg, h, 0.5).unwrap();
+        assert!(ex.reason.starts_with("tp"), "{}", ex.reason);
+        assert!((ex.px - 90.0 * 1.08).abs() < 1e-9);
+
+        // trail: peak gain ≥4% armed, close ≤ peak×0.9 → trail exit
+        // (90 → 96 = +6.7% armed; 86 ≤ 96×0.9=86.4; stop at 85.5 not hit)
+        let bars = vec![(0, 90.0), (h, 96.0), (2 * h, 86.0)];
+        let ex = check_exit(&bars, 2, &tpos(0), &cfg, 2 * h, 0.5).unwrap();
+        assert!(ex.reason.starts_with("trail"), "{}", ex.reason);
+
+        // signal flip: momentum turned negative, no stop/trail hit
+        // c_j = 90+0.1j for j<20, then -1.1/step → mom20(24) < 0,
+        // close 86.4 > stop 85.5, peak gain 2.1% < trail activation
+        let mut closes: Vec<(i64, f64)> = Vec::new();
+        for j in 0..25 {
+            let c = if j < 20 {
+                90.0 + 0.1 * j as f64
+            } else {
+                91.9 - 1.1 * (j - 19) as f64
+            };
+            closes.push((j as i64 * h, c));
+        }
+        let ex = check_exit(&closes, 24, &tpos(0), &cfg, 24 * h, -0.04).unwrap();
+        assert!(ex.reason.starts_with("signal_flip"), "{}", ex.reason);
+
+        // max-hold backstop with flip disabled (deterministic isolation)
+        let mut cfg2 = tcfg();
+        cfg2.signal_flip_exit = false;
+        cfg2.max_hold_h = 1;
+        let bars = vec![(0, 90.0), (h, 90.1), (2 * h, 90.2)];
+        let ex = check_exit(&bars, 2, &tpos(0), &cfg2, 2 * h, 0.1).unwrap();
+        assert!(ex.reason.starts_with("max_hold"), "{}", ex.reason);
+
+        // hold: nothing triggered (cfg: flip on but raw positive, 168h backstop)
+        let bars = vec![(0, 90.0), (h, 90.1)];
+        assert!(check_exit(&bars, 1, &tpos(0), &cfg, h, 0.1).is_none());
+    }
+
+    #[test]
+    fn exit_verdict_parsing() {
+        let ok = parse_exit_verdict("{\"action\":\"exit\",\"reason\":\"momentum died\"}");
+        assert!(ok.is_some() && ok.unwrap().contains("llm_exit"));
+        assert!(parse_exit_verdict("{\"action\":\"hold\",\"reason\":\"fine\"}").is_none());
+        assert!(parse_exit_verdict("total garbage no json").is_none());
+        assert!(parse_exit_verdict("```json\n{\"action\":\"exit\",\"reason\":\"x\"}\n```").is_some());
     }
 }

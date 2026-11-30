@@ -146,8 +146,8 @@
     <tbody id="paperOpen"><tr><td colspan="8" class="ts">no open positions</td></tr></tbody>
   </table>
   <table style="margin-top:8px">
-    <thead><tr><th>config</th><th>pair</th><th>opened</th><th>closed</th><th>net</th><th>equity</th></tr></thead>
-    <tbody id="paperTrades"><tr><td colspan="6" class="ts">no closed trades yet</td></tr></tbody>
+    <thead><tr><th>config</th><th>pair</th><th>opened</th><th>closed</th><th>net</th><th>reason</th><th>equity</th></tr></thead>
+    <tbody id="paperTrades"><tr><td colspan="7" class="ts">no closed trades yet</td></tr></tbody>
   </table>
 
   <h2>Copy pipeline <span class="tv" id="copyMeta">keyless · trust prior</span></h2>
@@ -229,6 +229,52 @@ function selectPair(p) {
   loadBars();
 }
 
+// ---------- chart: open/closed position overlays ----------
+let priceLines = [];
+let paperCache = null;
+
+function renderMarkers() {
+  if (!candleSeries || !paperCache) return;
+  const markers = [];
+  // open positions: entry arrow + entry price line
+  priceLines.forEach(pl => { try { candleSeries.removePriceLine(pl); } catch (e) {} });
+  priceLines = [];
+  const opens = paperCache.open || [];
+  const openByTime = {};
+  opens.forEach(o => {
+    const t = Math.floor(new Date(o.entry_bar).getTime() / 1000);
+    openByTime[t] = (openByTime[t] || 0) + Number(o.notional || 0);
+    if (o.entry_px) {
+      priceLines.push(candleSeries.createPriceLine({
+        price: Number(o.entry_px),
+        color: '#5b9dff',
+        lineStyle: LightweightCharts.LineStyle.Dashed,
+        title: `${o.cfg_id} entry`,
+      }));
+    }
+  });
+  Object.entries(openByTime).forEach(([t, notional]) => {
+    markers.push({
+      time: Number(t), position: 'belowBar', color: '#5b9dff',
+      shape: 'arrowUp', text: `OPEN $${Math.round(notional)}`,
+    });
+  });
+  // closed trades: in + out arrows
+  (paperCache.recent_trades || []).forEach(tr => {
+    const et = Math.floor(new Date(tr.opened).getTime() / 1000);
+    const xt = Math.floor(new Date(tr.closed).getTime() / 1000);
+    markers.push({ time: et, position: 'belowBar', color: '#3fb96f', shape: 'arrowUp', text: 'in' });
+    markers.push({
+      time: xt, position: 'aboveBar',
+      color: tr.net >= 0 ? '#3fb96f' : '#e5484d',
+      shape: 'arrowDown',
+      text: `out ${tr.net >= 0 ? '+' : ''}${Number(tr.net).toFixed(2)}`,
+    });
+  });
+  markers.sort((a, b) => a.time - b.time);
+  try { candleSeries.setMarkers(markers); } catch (e) { console.error('markers', e); }
+}
+
 async function loadBars() {
   if (!curPair || !candleSeries) return;
   const note = document.getElementById('chartNote');
@@ -247,6 +293,7 @@ async function loadBars() {
     })));
     document.getElementById('chartMeta').textContent =
       `${curPair} · ${chartInterval}min · ${rows.length} bars · source: Kraken public OHLC`;
+    renderMarkers();
   } catch (e) {
     note.textContent = 'chart data unavailable: ' + (e.message || e);
   }
@@ -444,6 +491,8 @@ async function sendChat() {
 async function loadPaper() {
   try {
     const p = await api('/api/paper');
+    paperCache = p;
+    renderMarkers();
     document.getElementById('paperMeta').textContent = p.enabled
       ? `live feed · simulated fills · last bar ${p.last_bar ? p.last_bar.slice(5, 16) : '—'}`
       : 'disabled in config/paper.yaml';
@@ -472,8 +521,9 @@ async function loadPaper() {
     document.getElementById('paperTrades').innerHTML = tr.length
       ? tr.map(t => `<tr><td class="kind">${t.cfg_id}</td><td class="ts">${t.pair}</td>
           <td class="ts">${(t.opened || '').slice(5, 16)}</td><td class="ts">${(t.closed || '').slice(5, 16)}</td>
-          <td class="${t.net < 0 ? 'neg' : 'pos'}">${num(t.net)}</td><td>${num(t.equity_after)}</td></tr>`).join('')
-      : '<tr><td colspan="6" class="ts">no closed trades yet</td></tr>';
+          <td class="${t.net < 0 ? 'neg' : 'pos'}">${num(t.net)}</td>
+          <td class="ts">${(t.reason || '–')}</td><td>${num(t.equity_after)}</td></tr>`).join('')
+      : '<tr><td colspan="7" class="ts">no closed trades yet</td></tr>';
   } catch (e) { console.error('paper', e); }
 }
 

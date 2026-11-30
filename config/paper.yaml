@@ -10,7 +10,17 @@ enabled: true
 equity_usd: 1000.0            # paper dollars (mirror the eventual real funding)
 fee_bps: 10.0                 # spot taker per side — same as research
 slippage_bps: 5.0
+# LLM exit review: each bar, mimo sees the open position context and may
+# EXIT (de-risk) or HOLD — never opens anything, never touches the gate.
+# Any failure = HOLD. Deterministic exits (stop/tp/trail/signal-flip/
+# max-hold) always run first; the LLM only ever exits EARLIER.
+llm_review: true
 
+# Exit policy defaults (per-config overridable): tp +8%, stop = the gate's
+# stop_distance_frac (-4%, one number one truth), trail arms at +4% then
+# trails 10% off peak, signal-flip exit on, max-hold168h = disaster
+# backstop only (the old fixed48h, demoted). Every variant is a registered
+# config — offline exit-sweep = a future walkforward trial.
 configs:
   # The survivor: positive pooled over 5.8y walk-forward (+74%, 8/12 windows).
   - id: eth-mom20-48h-k1

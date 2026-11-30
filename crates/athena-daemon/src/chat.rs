@@ -478,6 +478,38 @@ fn exec_tool(config_dir: &Path, data_dir: &Path, name: &str, args_json: &str) ->
     }
 }
 
+/// One-shot LLM completion (no tools, no session) — used by the paper
+/// engine's per-bar position review. Same endpoint/auth as chat.
+pub fn simple_completion(system: &str, user: &str) -> Result<String, String> {
+    let (base, key, model) = llm_endpoint()?;
+    let body = serde_json::json!({
+        "model": model,
+        "temperature": 0.2,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+    });
+    let resp = ureq::post(&format!("{}/chat/completions", base.trim_end_matches('/')))
+        .set("Authorization", &format!("Bearer {key}"))
+        .set("Content-Type", "application/json")
+        .timeout(std::time::Duration::from_secs(45))
+        .send_json(body)
+        .map_err(|e| format!("LLM request failed: {e}"))?;
+    let v: serde_json::Value = resp
+        .into_json()
+        .map_err(|e| format!("LLM parse: {e}"))?;
+    let content = v["choices"][0]["message"]["content"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    if content.is_empty() {
+        Err("empty LLM reply".into())
+    } else {
+        Ok(content)
+    }
+}
+
 /// Parse mimo's textual tool-call syntax. The tag strings are built at
 /// runtime from pieces on purpose: literal close-tag sequences in THIS
 /// source collide with the harness's own tool-call parser when this file
