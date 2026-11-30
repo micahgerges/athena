@@ -303,6 +303,21 @@ fn resolve_recipient(cfg: &NotifyConfig) -> Result<String, String> {
 /// Send one alert. Ok(()) = delivered or intentionally skipped/dry-run.
 /// Err = logged reason; callers log, never retry-spam.
 pub fn send(cfg: &NotifyConfig, kind: &str, message: &str) -> Result<(), String> {
+    send_gated(cfg, kind, message, true)
+}
+
+/// Test/forced path: skips quiet hours + cooldown (still requires enabled
+/// and the live file). Used by `athena summary --send-now`.
+pub fn send_forced(cfg: &NotifyConfig, kind: &str, message: &str) -> Result<(), String> {
+    send_gated(cfg, kind, message, false)
+}
+
+fn send_gated(
+    cfg: &NotifyConfig,
+    kind: &str,
+    message: &str,
+    apply_rules: bool,
+) -> Result<(), String> {
     let flat = message.replace('\n', " · ");
     if !cfg.enabled {
         log_line(cfg, "SKIP_DISABLED", &format!("kind={kind} msg={flat}"));
@@ -310,9 +325,9 @@ pub fn send(cfg: &NotifyConfig, kind: &str, message: &str) -> Result<(), String>
     }
     // Critical kinds (kill switch, halts) bypass quiet hours AND cooldown —
     // the one event that SHOULD wake the owner at 3am. Everything else keeps
-    // the full flood-rule battery.
+    // the full flood-rule battery (unless explicitly forced for testing).
     let critical = kind == "kill" || kind == "halt";
-    if !critical {
+    if apply_rules && !critical {
         let hour = local_hour(cfg)?;
         if in_quiet(hour, cfg) {
             log_line(
@@ -326,8 +341,10 @@ pub fn send(cfg: &NotifyConfig, kind: &str, message: &str) -> Result<(), String>
             log_line(cfg, "SKIP_COOLDOWN", &format!("kind={kind}"));
             return Err("cooldown active".into());
         }
-    } else {
+    } else if critical {
         log_line(cfg, "CRITICAL_BYPASS", &format!("kind={kind}"));
+    } else {
+        log_line(cfg, "FORCED", &format!("kind={kind} (test path)"));
     }
     if !Path::new(&cfg.live_path).exists() {
         log_line(cfg, "DRY_SEND", &format!("kind={kind} msg={flat}"));

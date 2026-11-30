@@ -8,6 +8,7 @@ mod bars;
 mod chat;
 mod notify;
 mod paper;
+mod summary;
 
 use anyhow::{bail, Context, Result};
 use athena_journal::Journal;
@@ -96,6 +97,15 @@ enum Cmd {
     PaperTick {
         #[arg(long)]
         force: bool,
+    },
+    /// Build/send the daily summary (the heartbeat schedules it at 09:00 NY).
+    Summary {
+        /// Print the summary without sending
+        #[arg(long)]
+        print: bool,
+        /// Send immediately, skipping quiet hours + cooldown (test path)
+        #[arg(long)]
+        send_now: bool,
     },
 }
 
@@ -719,6 +729,13 @@ async fn run_heartbeat(app: Arc<App>, interval: u64) {
                     Err(e) => eprintln!("paper risk.yaml: {e}"),
                 }
             }
+
+            // daily summary → Signal (09:00 owner-local; flood rules apply,
+            // date flag written only after a successful send)
+            if summary::maybe_send(&a.config_dir, &a.data_dir) {
+                println!("[summary] daily summary sent");
+                let _ = ctx.journal.append("summary", "engine", &json!({ "sent": true }));
+            }
             Ok((killed, paused))
         })
         .await;
@@ -875,6 +892,22 @@ fn main() -> Result<()> {
             for ev in &outcome.events {
                 ctx.journal.append("paper", "ctl", &json!({ "event": ev }))?;
                 println!("{ev}");
+            }
+        }
+        Cmd::Summary { print, send_now } => {
+            let ctx = load_ctx(&cli.config_dir, &cli.data_dir)?;
+            let today = Utc::now().date_naive().to_string();
+            let msg = summary::build(&cli.config_dir, &cli.data_dir, &today);
+            if print {
+                println!("{msg}");
+            } else if send_now {
+                let cfg =
+                    notify::NotifyConfig::load(&cli.config_dir.join("notifications.yaml"));
+                notify::send_forced(&cfg, "summary", &msg).map_err(|e| anyhow::anyhow!(e))?;
+                let _ = std::fs::write(cli.data_dir.join("summary.last"), &today);
+                println!("summary sent (forced test path)");
+            } else {
+                println!("use --print to preview or --send-now to send now (heartbeat fires the real daily at 09:00 NY)");
             }
         }
     }
