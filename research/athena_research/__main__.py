@@ -236,6 +236,21 @@ def cmd_selftest(args) -> int:
     g_bad = {k: v for k, v in rd.evaluate(bad_pool).items() if not k.startswith("_")}
     check("readiness fails weak pool", not all(g_bad.values()))
 
+    # 16) copy scorecard helpers (FomoTop parsing is network-tested separately)
+    from . import copy as copy_mod
+
+    check("trust caps at 1", copy_mod.trust_score(100.0, 100) == 1.0)
+    check("trust scales with samples",
+          copy_mod.trust_score(60.0, 10) < copy_mod.trust_score(60.0, 30))
+    check("num parser signed pct",
+          copy_mod._num("+186%") == 186.0 and copy_mod._num("-14%") == -14.0)
+    row = ('<td>1</td><td><a href="https://fomo.family/profile/testh?r=x">testh</a> '
+           '<span>6bQS…Wmso</span></td><td>61%</td><td>+101%</td><td>+32%</td>'
+           '<td>-20%</td><td>AVNT +4429%</td><td>▼</td><td>127/200</td>')
+    cells = copy_mod._cells(row)
+    check("td cells parsed", len(cells) == 9, str(len(cells)))
+    check("wallet fragment", "6bQS" in cells[1], cells[1])
+
     if failures:
         print(f"selftest: {len(failures)} FAILED ({failures})")
         return 1
@@ -349,6 +364,14 @@ def cmd_analyze(_args) -> int:
     return analyze.run()
 
 
+def cmd_copy(args) -> int:
+    from . import copy as copymod
+
+    if args.mirror:
+        return copymod.run_mirror(args.demo, args.tp, args.sl, args.max_hold)
+    return copymod.run(show=args.show)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="athena_research", description="Athena research sidecar")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -401,12 +424,20 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("analyze", help="registered-hypothesis analyses (sweep DSR vs walkforward)")
 
+    p = sub.add_parser("copy", help="FomoTop leaderboard → trader trust scorecard (keyless)")
+    p.add_argument("--show", type=int, default=15, help="rows to print")
+    p.add_argument("--mirror", action="store_true", help="replay copy signals (offline sim)")
+    p.add_argument("--demo", action="store_true", help="use labeled synthetic signals (mirror)")
+    p.add_argument("--tp", type=float, default=0.50, help="take-profit fraction (mirror)")
+    p.add_argument("--sl", type=float, default=0.20, help="stop-loss fraction (mirror)")
+    p.add_argument("--max-hold", type=int, default=24, help="max hold hours (mirror)")
+
     args = ap.parse_args(argv)
     ret = {"selftest": cmd_selftest, "download": cmd_download,
            "bench": cmd_bench, "ledger": cmd_ledger, "sweep": cmd_sweep,
            "walkforward": cmd_walkforward, "reflect": cmd_reflect,
            "readiness": cmd_readiness, "pbo": cmd_pbo,
-           "analyze": cmd_analyze}[args.cmd](args)
+           "analyze": cmd_analyze, "copy": cmd_copy}[args.cmd](args)
     return ret if isinstance(ret, int) else 0
 
 
