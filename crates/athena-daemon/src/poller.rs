@@ -56,9 +56,19 @@ fn d_backfill() -> usize {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct WatchState {
+    #[serde(default)]
     last_poll_epoch: u64,
     /// wallet address → newest signature seen (cursor)
+    #[serde(default)]
     cursors: HashMap<String, String>,
+    /// handle → resolved wallet address (fomoapi cache; one call per handle
+    /// ever, so the 1,000 calls/month free tier is never pressured)
+    #[serde(default)]
+    resolved: HashMap<String, String>,
+    /// handle → last resolution ATTEMPT epoch (12h cooldown while their
+    /// API is degraded — prevents burning the call budget on a dead service)
+    #[serde(default)]
+    resolve_attempts: HashMap<String, u64>,
 }
 
 fn now_epoch() -> u64 {
@@ -88,14 +98,22 @@ fn save_state(data_dir: &Path, state: &WatchState) -> Result<(), String> {
 }
 
 fn helius_key() -> Result<String, String> {
-    if let Ok(v) = std::env::var("HELIUS_API_KEY") {
+    secret_value("HELIUS_API_KEY")
+}
+
+fn fomoapi_key() -> Result<String, String> {
+    secret_value("FOMOAPI_KEY")
+}
+
+fn secret_value(name: &str) -> Result<String, String> {
+    if let Ok(v) = std::env::var(name) {
         if !v.is_empty() {
             return Ok(v);
         }
     }
     if let Ok(raw) = fs::read_to_string("/app/secrets/.env") {
         for line in raw.lines() {
-            if let Some(rest) = line.strip_prefix("HELIUS_API_KEY=") {
+            if let Some(rest) = line.strip_prefix(&format!("{name}=")) {
                 let v = rest.trim();
                 if !v.is_empty() {
                     return Ok(v.to_string());
@@ -103,7 +121,75 @@ fn helius_key() -> Result<String, String> {
             }
         }
     }
-    Err("HELIUS_API_KEY not configured (secrets/.env)".into())
+    Err(format!("{name} not configured (secrets/.env)"))
+}
+
+fn is_base58(s: &str) -> bool {
+    (32..=44).contains(&s.len())
+        && s.chars().all(|c| {
+            matches!(c, '1'..='9' | 'A'..='H' | 'J'..='N' | 'P'..='Z' | 'a'..='k' | 'm'..='z')
+        })
+}
+
+/// Depth-limited recursive search for a string satisfying `pred(key, value)`.
+fn search_json(v: &serde_json::Value, key_hint: &str, depth: u8, pred: &dyn Fn(&str, &str) -> bool) -> Option<String> {
+    if depth > 10 {
+        return None;
+    }
+    match v {
+        serde_json::Value::String(s) => {
+            if pred(key_hint, s) {
+                Some(s.clone())
+            } else {
+                None
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for (k, val) in map {
+                if let Some(found) = search_json(val, k, depth + 1, pred) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        serde_json::Value::Array(arr) => {
+            for val in arr {
+                if let Some(found) = search_json(val, key_hint, depth + 1, pred) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// fomoapi /v2/users/{handle} → Solana wallet. Schema-tolerant (their API
+/// shape has shifted; their liveData was mid-outage when this was built):
+/// 1) prefer a base58 string whose KEY mentions sol+wallet/address,
+/// 2) fall back to any base58 string under a wallet/address-ish key.
+fn extract_solana_wallet(v: &serde_json::Value) -> Option<String> {
+    search_json(v, "", 0, &|key, s| {
+        let k = key.to_lowercase();
+        is_base58(s) && k.contains("sol") && (k.contains("wallet") || k.contains("address") || k.contains("addr"))
+    })
+    .or_else(|| {
+        search_json(v, "", 0, &|key, s| {
+            let k = key.to_lowercase();
+            is_base58(s) && (k.contains("wallet") || k.contains("address") || k.contains("addr"))
+        })
+    })
+}
+
+fn resolve_wallet(handle: &str, fomo_key: &str) -> Result<String, String> {
+    let resp = ureq::get(&format!("https://api.fomoapi.io/v2/users/{handle}"))
+        .set("Authorization", &format!("Bearer {fomo_key}"))
+        .set("User-Agent", "Mozilla/5.0")
+        .timeout(std::time::Duration::from_secs(20))
+        .call()
+        .map_err(|e| format!("fomoapi {handle}: {e}"))?;
+    let v: serde_json::Value = resp.into_json().map_err(|e| format!("parse: {e}"))?;
+    extract_solana_wallet(&v).ok_or_else(|| format!("no solana wallet in response for {handle}"))
 }
 
 fn rpc(key: &str, method: &str, params: serde_json::Value) -> Result<serde_json::Value, String> {
@@ -210,7 +296,11 @@ pub fn poll_once(config_dir: &Path, data_dir: &Path) -> Result<Vec<String>, Stri
     let raw = fs::read_to_string(config_dir.join("watched_wallets.yaml"))
         .map_err(|e| format!("watched_wallets.yaml: {e}"))?;
     let wf: WatchFile = serde_yaml::from_str(&raw).map_err(|e| format!("watched_wallets: {e}"))?;
-    let active: Vec<&WatchedWallet> = wf.wallets.iter().filter(|w| w.enabled && !w.address.is_empty()).collect();
+    let active: Vec<&WatchedWallet> = wf
+        .wallets
+        .iter()
+        .filter(|w| w.enabled && !w.label.is_empty())
+        .collect();
     if active.is_empty() {
         return Ok(vec![]); // nothing configured yet — silent
     }
@@ -218,12 +308,48 @@ pub fn poll_once(config_dir: &Path, data_dir: &Path) -> Result<Vec<String>, Stri
     let mut state = load_state(data_dir);
     let signals_path = data_dir.join("copy").join("signals.jsonl");
     let mut events = vec![];
+    let fomo_key = fomoapi_key().ok();
 
     for w in active {
+        // ---- wallet address: manual config > cached resolution > fomoapi
+        let mut address = w.address.clone();
+        if address.is_empty() {
+            if let Some(a) = state.resolved.get(&w.label) {
+                address = a.clone();
+            } else {
+                let last = state.resolve_attempts.get(&w.label).copied().unwrap_or(0);
+                let cooldown = 12 * 3600;
+                if now_epoch().saturating_sub(last) < cooldown {
+                    continue; // already tried recently — silent until next window
+                }
+                state.resolve_attempts.insert(w.label.clone(), now_epoch());
+                let _ = save_state(data_dir, &state); // reserve the attempt BEFORE the call
+                match (fomo_key.as_deref(), resolve_wallet(&w.label, fomo_key.as_deref().unwrap_or_default())) {
+                    (Some(_), Ok(addr)) => {
+                        events.push(format!("poller {}: wallet resolved {}", w.label, &addr[..6.min(addr.len())]));
+                        state.resolved.insert(w.label.clone(), addr.clone());
+                        let _ = save_state(data_dir, &state);
+                        address = addr;
+                    }
+                    (_, Err(e)) => {
+                        events.push(format!("poller {}: resolution deferred ({})", w.label, e));
+                        continue;
+                    }
+                    (None, _) => {
+                        events.push(format!("poller {}: FOMOAPI_KEY missing", w.label));
+                        continue;
+                    }
+                }
+            }
+        }
+        if address.is_empty() {
+            continue;
+        }
+
         let sigs_raw = rpc(
             &key,
             "getSignaturesForAddress",
-            serde_json::json!([w.address, {"limit": wf.backfill_limit.max(20)}]),
+            serde_json::json!([address, {"limit": wf.backfill_limit.max(20)}]),
         )?;
         let sigs: Vec<(String, u64)> = sigs_raw
             .as_array()
@@ -239,11 +365,11 @@ pub fn poll_once(config_dir: &Path, data_dir: &Path) -> Result<Vec<String>, Stri
             })
             .unwrap_or_default();
 
-        let cursor = state.cursors.get(&w.address).cloned();
+        let cursor = state.cursors.get(&address).cloned();
         if cursor.is_none() {
             // first run: init cursor at the newest signature, no replay
             if let Some((newest, _)) = sigs.first() {
-                state.cursors.insert(w.address.clone(), newest.clone());
+                state.cursors.insert(address.clone(), newest.clone());
                 events.push(format!(
                     "poller {}: cursor initialized ({} recent sigs, no replay)",
                     w.label,
@@ -264,7 +390,7 @@ pub fn poll_once(config_dir: &Path, data_dir: &Path) -> Result<Vec<String>, Stri
             }
             let pre = parse_balances(&tx["meta"]["preTokenBalances"]);
             let post = parse_balances(&tx["meta"]["postTokenBalances"]);
-            for (mint, delta) in owner_deltas(&pre, &post, &w.address) {
+            for (mint, delta) in owner_deltas(&pre, &post, &address) {
                 if !tradable(&mint) {
                     continue;
                 }
@@ -285,7 +411,7 @@ pub fn poll_once(config_dir: &Path, data_dir: &Path) -> Result<Vec<String>, Stri
                     w.label, side, &mint[..8.min(mint.len())], delta
                 ));
             }
-            state.cursors.insert(w.address.clone(), sig.clone());
+            state.cursors.insert(address.clone(), sig.clone());
         }
         // persist per-wallet progress (restart-resilient)
         state.last_poll_epoch = now_epoch();
@@ -380,5 +506,26 @@ mod tests {
         assert_eq!(v["source"], "helius");
         assert_eq!(v["ts_unix"], 1796000000);
         assert_eq!(v["id"], "SIG123-MINTX");
+    }
+
+    #[test]
+    fn wallet_extraction_schema_tolerant() {
+        // shape A: nested wallets array with chain tags
+        let a: serde_json::Value = serde_json::from_str(
+            r#"{"wallets":[{"chain":"solana","address":"6bQSxWmsoAbCdEfGhJkLmNoPqRsTuVwXyZ12"}]}"#,
+        )
+        .unwrap();
+        assert!(extract_solana_wallet(&a).is_some(), "shape A");
+        // shape B: flat solWallet field
+        let b: serde_json::Value = serde_json::from_str(
+            r#"{"solWallet":"DezXAZ8z7PnrnBj2v57UfgZmk1Gqi7fD1ZrW3a4pump"}"#,
+        )
+        .unwrap();
+        assert!(extract_solana_wallet(&b).is_some(), "shape B");
+        // shape C: no base58 anywhere → None (never guesses)
+        let c: serde_json::Value = serde_json::from_str(r#"{"handle":"x","followers":3}"#).unwrap();
+        assert!(extract_solana_wallet(&c).is_none(), "shape C");
+        assert!(!is_base58("not-a-wallet-address-xyz"));
+        assert!(is_base58("DezXAZ8z7PnrnBj2v57UfgZmk1Gqi7fD1ZrW3a4pump"));
     }
 }
