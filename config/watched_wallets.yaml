@@ -1,0 +1,25 @@
+# Tracked wallets — the Helius signal poller's watchlist (the real
+# copy-signal feed; FomoTop priors + demos were the stand-ins).
+#
+# Polling is READ-ONLY observation: it runs even when paused/kill-tripped
+# (collecting evidence is not taking risk) — everything DOWNSTREAM still
+# honors the shared kill/pause via the checklist + risk gate.
+#
+# HOW TO GET ADDRESSES (addresses only — NEVER private keys):
+#  - Your own fomo wallet: fomo app → Settings/Wallets → Solana deposit
+#    address (the same wallet your trades settle to)
+#  - Other traders: fomo profiles show TRUNCATED addresses only — full
+#    addresses come from the fomo app UI or a fomoapi.io key (later)
+#
+# First run per wallet = cursor init only (no historical signals replayed);
+# every poll after that appends only NEW transactions.
+
+poll_interval_secs: 300     # heartbeat polls when the last poll is older
+backfill_limit: 20          # initial cursor: most recent N signatures scanned
+min_delta_tokens: 1         # ignore dust balance changes
+
+wallets:
+  - label: "princeofegypt"
+    address: ""             # ← paste the fomo Solana address here
+    source: "fomo"
+    enabled: false          # ← set true once the address is in

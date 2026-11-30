@@ -343,6 +343,10 @@ def run_mirror(demo: bool, tp: float, sl: float, max_hold: int, no_safety: bool 
     trades = []
     errors = 0
     for sig in signals:
+        if sig.get("side", "buy") != "buy":
+            # v1 mirrors ENTRIES only — sells are recorded by the poller but
+            # the replay engine has no short/exit side yet
+            continue
         mint = sig.get("token_mint", "")
         if safety_active:
             try:

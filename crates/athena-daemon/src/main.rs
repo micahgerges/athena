@@ -8,6 +8,7 @@ mod bars;
 mod chat;
 mod notify;
 mod paper;
+mod poller;
 mod summary;
 
 use anyhow::{bail, Context, Result};
@@ -107,6 +108,8 @@ enum Cmd {
         #[arg(long)]
         send_now: bool,
     },
+    /// Poll tracked wallets once via Helius (the heartbeat polls on interval).
+    CopyPoll,
 }
 
 struct Ctx {
@@ -829,6 +832,13 @@ async fn run_heartbeat(app: Arc<App>, interval: u64) {
                 println!("[summary] daily summary sent");
                 let _ = ctx.journal.append("summary", "engine", &json!({ "sent": true }));
             }
+
+            // Helius wallet poller (read-only observation; interval-gated,
+            // restart-safe cursors) → signals.jsonl + journal events
+            for ev in poller::maybe_tick(&a.config_dir, &a.data_dir) {
+                println!("[poller] {ev}");
+                let _ = ctx.journal.append("copy_signal", "poller", &json!({ "event": ev }));
+            }
             Ok((killed, paused))
         })
         .await;
@@ -985,6 +995,24 @@ fn main() -> Result<()> {
             for ev in &outcome.events {
                 ctx.journal.append("paper", "ctl", &json!({ "event": ev }))?;
                 println!("{ev}");
+            }
+        }
+        Cmd::CopyPoll => {
+            let ctx = load_ctx(&cli.config_dir, &cli.data_dir)?;
+            match poller::poll_once(&cli.config_dir, &cli.data_dir) {
+                Ok(events) if events.is_empty() => {
+                    println!("poll: nothing new (no enabled wallets, or no new transactions)");
+                }
+                Ok(events) => {
+                    for ev in &events {
+                        ctx.journal.append("copy_signal", "ctl", &json!({ "event": ev }))?;
+                        println!("{ev}");
+                    }
+                }
+                Err(e) => {
+                    println!("poll failed: {e}");
+                    std::process::exit(1);
+                }
             }
         }
         Cmd::Summary { print, send_now } => {
