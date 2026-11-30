@@ -49,7 +49,7 @@ def cscv_pbo(matrix: dict[str, dict[int, float]], windows: int) -> dict:
 def run(pairs: list[str] | None = None) -> int:
     import json as _json
 
-    data_dir = pathlib.Path(os.environ.get("ATHENA_DATA", "/app/data"))
+    data_dir = pathlib.Path(os.environ.get("DATA_DIR", "/app/data"))
     conn = ledger.connect(data_dir / "ledger.db")
     # NOTE: pair lives inside params JSON — runs has no pair column
     rows = conn.execute("SELECT params, window, metrics FROM runs ORDER BY id DESC").fetchall()

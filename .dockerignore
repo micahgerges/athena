@@ -1,0 +1,6 @@
+target/
+.cargo-cache/
+data/
+backups/
+secrets/
+.git/

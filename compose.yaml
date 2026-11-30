@@ -47,13 +47,13 @@ services:
     build:
       context: ./research
       args:
-        # CPU default; GPU window: ATHENA_TORCH_INDEX=cu124 docker compose build research
-        TORCH_INDEX: ${ATHENA_TORCH_INDEX:-https://download.pytorch.org/whl/cpu}
+        # CPU default; GPU window: TORCH_INDEX=cu124 docker compose build research
+        TORCH_INDEX: ${TORCH_INDEX:-https://download.pytorch.org/whl/cpu}
     image: athena-research:0.1.0
     profiles: ["research"]
     environment:
       # cpu (default) | cuda — only with the CUDA-built image + GPU handoff
-      ATHENA_DEVICE: ${ATHENA_DEVICE:-cpu}
+      TORCH_DEVICE: ${TORCH_DEVICE:-cpu}
     env_file:
       - ./secrets/.env   # ATHENA_LLM_* for the reflection loop (and dashboard token)
     volumes:
@@ -64,15 +64,15 @@ services:
       - jarvis-opencode
 
   # GPU-window variant — same image tag (build it with
-  # ATHENA_TORCH_INDEX=cu124), requests the NVIDIA GPU, ATHENA_DEVICE=cuda.
+  # TORCH_INDEX=cu124), requests the NVIDIA GPU, TORCH_DEVICE=cuda.
   # ONLY while DI's llama-server is paused — see research/README.md § GPU.
   research-gpu:
     image: athena-research:0.1.0
     profiles: ["research-gpu"]
     environment:
-      ATHENA_DEVICE: cuda
+      TORCH_DEVICE: cuda
       # chronos-2 burned 6.78GB at chunk 48 on the 8GB card — bind it down
-      ATHENA_CHRONOS_CHUNK: "12"
+      CHRONOS_CHUNK: "12"
       PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
     env_file:
       - ./secrets/.env

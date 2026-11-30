@@ -125,7 +125,7 @@ def save(traders: list[dict], data_dir: pathlib.Path) -> pathlib.Path:
 
 
 def run(show: int) -> int:
-    data_dir = pathlib.Path(os.environ.get("ATHENA_DATA", "/app/data"))
+    data_dir = pathlib.Path(os.environ.get("DATA_DIR", "/app/data"))
     traders = fetch_traders()
     if not traders:
         print("copy: no traders parsed — page structure may have changed")
@@ -321,8 +321,8 @@ def demo_signals() -> list[dict]:
 
 
 def run_mirror(demo: bool, tp: float, sl: float, max_hold: int, no_safety: bool = False) -> int:
-    data_dir = pathlib.Path(os.environ.get("ATHENA_DATA", "/app/data"))
-    config_dir = pathlib.Path(os.environ.get("ATHENA_CONFIG", "/app/config"))
+    data_dir = pathlib.Path(os.environ.get("DATA_DIR", "/app/data"))
+    config_dir = pathlib.Path(os.environ.get("CONFIG_DIR", "/app/config"))
     halted = system_halted(data_dir)
     if halted:
         print(f"copy-mirror: HALTED ({halted}) — honoring the system flag")

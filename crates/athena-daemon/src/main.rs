@@ -40,10 +40,10 @@ const CHART_LIB: &str = include_str!("vendor/lightweight-charts.standalone.produ
 )]
 struct Cli {
     /// Config directory (risk.yaml etc.)
-    #[arg(long, global = true, env = "ATHENA_CONFIG_DIR", default_value = "/app/config")]
+    #[arg(long, global = true, env = "CONFIG_DIR", default_value = "/app/config")]
     config_dir: PathBuf,
     /// State directory (state.json, KILL flag, state.db) — THE brain
-    #[arg(long, global = true, env = "ATHENA_DATA_DIR", default_value = "/app/data")]
+    #[arg(long, global = true, env = "DATA_DIR", default_value = "/app/data")]
     data_dir: PathBuf,
     #[command(subcommand)]
     cmd: Cmd,
@@ -216,7 +216,7 @@ struct App {
 fn resolve_token() -> Option<String> {
     if let Ok(v) = fs::read_to_string("/app/secrets/.env") {
         for line in v.lines() {
-            if let Some(rest) = line.strip_prefix("ATHENA_DASHBOARD_TOKEN=") {
+            if let Some(rest) = line.strip_prefix("DASHBOARD_TOKEN=") {
                 let t = rest.trim().trim_matches('"').to_string();
                 if !t.is_empty() {
                     return Some(t);
@@ -224,7 +224,7 @@ fn resolve_token() -> Option<String> {
             }
         }
     }
-    std::env::var("ATHENA_DASHBOARD_TOKEN")
+    std::env::var("DASHBOARD_TOKEN")
         .ok()
         .filter(|v| !v.is_empty())
 }
@@ -947,7 +947,7 @@ fn main() -> Result<()> {
                     .await
                     .with_context(|| format!("binding dashboard on {bind}"))?;
                 println!("athena dashboard: http://{bind}/  (controls {})",
-                    if app.token.is_some() { "enabled (token)" } else { "LOCKED — set ATHENA_DASHBOARD_TOKEN" });
+                    if app.token.is_some() { "enabled (token)" } else { "LOCKED — set DASHBOARD_TOKEN" });
                 axum::serve(listener, router(app)).await?;
                 Ok::<(), anyhow::Error>(())
             })?;

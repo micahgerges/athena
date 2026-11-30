@@ -306,7 +306,7 @@ async function api(path, opts = {}) {
   const res = await fetch(path, { ...opts, headers });
   if (res.status === 401 || res.status === 403) {
     if (confirm('Controls need the dashboard token. OK to enter it now.')) {
-      TOKEN = prompt('ATHENA_DASHBOARD_TOKEN:');
+      TOKEN = prompt('DASHBOARD_TOKEN:');
       if (TOKEN) localStorage.setItem('athena_token', TOKEN.trim());
       TOKEN = (TOKEN || '').trim();
       const h2 = { 'content-type': 'application/json' };

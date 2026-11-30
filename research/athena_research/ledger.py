@@ -29,7 +29,7 @@ CREATE INDEX IF NOT EXISTS idx_runs_producer ON runs(producer, ts);
 
 
 def data_dir() -> pathlib.Path:
-    return pathlib.Path(os.environ.get("ATHENA_DATA", "/app/data"))
+    return pathlib.Path(os.environ.get("DATA_DIR", "/app/data"))
 
 
 def connect(path: pathlib.Path | None = None) -> sqlite3.Connection:

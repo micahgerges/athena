@@ -22,7 +22,7 @@ RULES_CAP = 10
 
 
 def _cfg_dir() -> pathlib.Path:
-    return pathlib.Path(os.environ.get("ATHENA_CONFIG", "/app/config"))
+    return pathlib.Path(os.environ.get("CONFIG_DIR", "/app/config"))
 
 
 def _load_roster(config_dir: pathlib.Path) -> list[dict]:
@@ -160,9 +160,9 @@ def llm_call(digest: str) -> tuple[dict, str]:
     import requests
 
     env = os.environ
-    base = env.get("ATHENA_LLM_BASE_URL", "")
-    key = env.get("ATHENA_LLM_KEY", "")
-    model = env.get("ATHENA_LLM_MODEL", "")
+    base = env.get("LLM_BASE_URL", "")
+    key = env.get("LLM_KEY", "")
+    model = env.get("LLM_MODEL", "")
     if not (base and key and model):
         # fall back to reading secrets/.env directly (compose env_file absent)
         for line in pathlib.Path("/app/secrets/.env").read_text().splitlines() if pathlib.Path("/app/secrets/.env").exists() else []:
@@ -170,9 +170,9 @@ def llm_call(digest: str) -> tuple[dict, str]:
                 continue
             k, _, v = line.partition("=")
             env.setdefault(k.strip(), v.strip())
-        base, key, model = env.get("ATHENA_LLM_BASE_URL", ""), env.get("ATHENA_LLM_KEY", ""), env.get("ATHENA_LLM_MODEL", "")
+        base, key, model = env.get("LLM_BASE_URL", ""), env.get("LLM_KEY", ""), env.get("LLM_MODEL", "")
     if not (base and key and model):
-        raise SystemExit("LLM not configured: ATHENA_LLM_BASE_URL / _KEY / _MODEL missing")
+        raise SystemExit("LLM not configured: LLM_BASE_URL / _KEY / _MODEL missing")
 
     body = {
         "model": model,
@@ -229,7 +229,7 @@ def merge_rules(existing: list[dict], proposed: list[dict], now: str) -> list[di
 
 
 def run(digest_only: bool = False) -> int:
-    data_dir = pathlib.Path(os.environ.get("ATHENA_DATA", "/app/data"))
+    data_dir = pathlib.Path(os.environ.get("DATA_DIR", "/app/data"))
     digest = build_digest(data_dir)
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     mem = data_dir / "memory"
@@ -251,7 +251,7 @@ def run(digest_only: bool = False) -> int:
     now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     record = {
         "ts": now,
-        "model": os.environ.get("ATHENA_LLM_MODEL", ""),
+        "model": os.environ.get("LLM_MODEL", ""),
         "digest_chars": len(digest),
         "post_mortem": parsed["post_mortem"],
         "rules_proposed": parsed["rules"],

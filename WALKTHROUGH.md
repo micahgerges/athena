@@ -211,7 +211,7 @@ Facts that shape the memecoin lane — worth knowing before you suggest changes:
   a time; check `free -g` first). Services: `athena` (24/7),
   `research` / `research-gpu` (profile-gated, on demand).
 - **GPU windows**: the 3060 Ti belongs to DI (7/8GB). For GPU benches:
-  pause llama-server → `ATHENA_DEVICE=cuda` run → `/bulk/DI/serve-production.sh`.
+  pause llama-server → `TORCH_DEVICE=cuda` run → `/bulk/DI/serve-production.sh`.
   Never co-resident. Details: `research/README.md § GPU`.
 - **udevd containment**: upstream systemd leak (#39817) re-grows RAM and
   spins CPU; caged by the drop-in (`/etc/systemd/system/systemd-udevd.service.d/

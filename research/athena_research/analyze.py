@@ -24,7 +24,7 @@ PREDICT_BAR = 0.5
 
 
 def run() -> int:
-    data_dir = pathlib.Path(os.environ.get("ATHENA_DATA", "/app/data"))
+    data_dir = pathlib.Path(os.environ.get("DATA_DIR", "/app/data"))
     conn = ledger.connect(data_dir / "ledger.db")
     rows = conn.execute(
         "SELECT producer, params, window, metrics FROM runs ORDER BY id DESC"

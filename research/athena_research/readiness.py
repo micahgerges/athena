@@ -103,7 +103,7 @@ def evaluate(pooled: dict) -> dict:
 
 
 def run(pairs: list[str] | None = None) -> int:
-    data_dir = pathlib.Path(os.environ.get("ATHENA_DATA", "/app/data"))
+    data_dir = pathlib.Path(os.environ.get("DATA_DIR", "/app/data"))
     conn = ledger.connect(data_dir / "ledger.db")
     configs = _walkforward_configs(conn)
     conn.close()

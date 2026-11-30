@@ -4,8 +4,8 @@
 # Usage: backup.sh [staging_dir]   (default /bulk/athena/backups)
 set -eu
 
-DATA_DIR="${ATHENA_DATA_DIR:-/bulk/athena/data}"
-CONFIG_DIR="${ATHENA_CONFIG_DIR:-/bulk/athena/config}"
+DATA_DIR="${DATA_DIR:-/bulk/athena/data}"
+CONFIG_DIR="${CONFIG_DIR:-/bulk/athena/config}"
 STAGING="${1:-/bulk/athena/backups}"
 TS="$(date -u +%Y%m%dT%H%M%SZ)"
 OUT="$STAGING/athena-$TS"

@@ -76,7 +76,7 @@ fn read_secrets() -> std::collections::HashMap<String, String> {
 
 fn llm_endpoint() -> Result<(String, String, String), String> {
     let mut env = std::collections::HashMap::new();
-    for k in ["ATHENA_LLM_BASE_URL", "ATHENA_LLM_KEY", "ATHENA_LLM_MODEL"] {
+    for k in ["LLM_BASE_URL", "LLM_KEY", "LLM_MODEL"] {
         if let Ok(v) = std::env::var(k) {
             env.insert(k.to_string(), v);
         }
@@ -84,11 +84,11 @@ fn llm_endpoint() -> Result<(String, String, String), String> {
     if env.is_empty() {
         env = read_secrets();
     }
-    let base = env.get("ATHENA_LLM_BASE_URL").cloned().unwrap_or_default();
-    let key = env.get("ATHENA_LLM_KEY").cloned().unwrap_or_default();
-    let model = env.get("ATHENA_LLM_MODEL").cloned().unwrap_or_default();
+    let base = env.get("LLM_BASE_URL").cloned().unwrap_or_default();
+    let key = env.get("LLM_KEY").cloned().unwrap_or_default();
+    let model = env.get("LLM_MODEL").cloned().unwrap_or_default();
     if base.is_empty() || key.is_empty() || model.is_empty() {
-        return Err("LLM not configured (ATHENA_LLM_BASE_URL/_KEY/_MODEL missing)".into());
+        return Err("LLM not configured (LLM_BASE_URL/_KEY/_MODEL missing)".into());
     }
     Ok((base, key, model))
 }

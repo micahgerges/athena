@@ -18,7 +18,7 @@ import pandas as pd
 
 # "cpu" (default — DI's llama-server owns the 3060 Ti, ~7/8GB) or "cuda"
 # for a time-sliced GPU window. See research/README.md § GPU.
-DEVICE = os.environ.get("ATHENA_DEVICE", "cpu")
+DEVICE = os.environ.get("TORCH_DEVICE", "cpu")
 
 
 class ProducerError(RuntimeError):
@@ -117,8 +117,8 @@ def kronos_forecast(
     torch.set_num_threads(4)
     if DEVICE.startswith("cuda") and not torch.cuda.is_available():
         raise ProducerError(
-            "ATHENA_DEVICE=cuda but torch has no CUDA build — rebuild with "
-            "ATHENA_TORCH_INDEX=cu124 docker compose build research"
+            "TORCH_DEVICE=cuda but torch has no CUDA build — rebuild with "
+            "TORCH_INDEX=cu124 docker compose build research"
         )
 
     tokenizer = KronosTokenizer.from_pretrained(KRONOS_TOKENIZER)
@@ -222,7 +222,7 @@ def chronos_forecast(
     loaded = None
     errors = []
     if DEVICE.startswith("cuda") and not torch.cuda.is_available():
-        raise ProducerError("ATHENA_DEVICE=cuda but torch has no CUDA build")
+        raise ProducerError("TORCH_DEVICE=cuda but torch has no CUDA build")
     for mid in CHRONOS_MODEL_IDS:
         try:
             pipeline = ChronosPipeline.from_pretrained(mid, device_map=DEVICE)
@@ -239,8 +239,8 @@ def chronos_forecast(
     )  # ragged → shorter contexts for early origins (all ≥72 warmup rows)
     # Chunked inference: 639-wide OOM'd python at 18GB on CPU (2026-11-30),
     # chunk 48 OOM'd CUDA at 6.78GB (chronos-2 GPU activations) — tune per
-    # device: ATHENA_CHRONOS_CHUNK (cpu default 48, gpu runs use 12).
-    chunk = max(1, int(os.environ.get("ATHENA_CHRONOS_CHUNK", "48")))
+    # device: CHRONOS_CHUNK (cpu default 48, gpu runs use 12).
+    chunk = max(1, int(os.environ.get("CHRONOS_CHUNK", "48")))
     lasts = []
     with torch.inference_mode():
         for s in range(0, len(origins), chunk):

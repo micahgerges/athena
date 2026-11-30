@@ -71,6 +71,9 @@ pub fn build(config_dir: &Path, data_dir: &Path, today: &str) -> String {
     let ps = paper::status_payload(data_dir, &pf);
     let open = ps["open"].as_array().map(|a| a.len()).unwrap_or(0);
     let closed = ps["recent_trades"].as_array().map(|a| a.len()).unwrap_or(0);
+    let eq = ps["equity"].as_f64().unwrap_or(0.0);
+    let start = ps["equity_start"].as_f64().unwrap_or(0.0);
+    let dpnl = ps["daily_pnl"].as_f64().unwrap_or(0.0);
     let kill = KillSwitch::new(data_dir).tripped();
     let paused = RiskState::load(&data_dir.join("state.json"))
         .map(|s| s.paused)
@@ -79,8 +82,7 @@ pub fn build(config_dir: &Path, data_dir: &Path, today: &str) -> String {
     vec![
         format!("ATHENA daily — {today}"),
         format!(
-            "paper: eq {} (start {}) · daily pnl {} · open {} · recent closed {}",
-            ps["equity"], ps["equity_start"], ps["daily_pnl"], open, closed
+            "paper: eq {eq:.2} (start {start:.2}) · daily pnl {dpnl:+.2} · open {open} · recent closed {closed}"
         ),
         newest_readiness_line(data_dir),
         format!(
