@@ -23,6 +23,8 @@ DEFAULT_PRODUCERS = ["mom20", "ewma094"]
 DEFAULT_HORIZON = 48
 DEFAULT_THRESHOLDS = [0.0, 1.0]
 DEFAULT_WINDOWS = 12
+DEFAULT_GATES = ["none", "sma200", "sma100"]  # sma200 = primary declared trial
+GATE_WINDOWS = {"none": None, "sma200": 200, "sma100": 100}
 
 
 def split_windows(n: int, windows: int) -> list[tuple[int, int]]:
@@ -35,6 +37,19 @@ def split_windows(n: int, windows: int) -> list[tuple[int, int]]:
     return [(edges[i], edges[i + 1]) for i in range(windows)]
 
 
+def apply_gate(pred: pd.Series, close: pd.Series, gate: str) -> pd.Series:
+    """Ex-ante regime gate: keep forecasts only while close > SMA(w).
+    NaN SMA (warmup) or tie → masked out (conservative). `none` = passthrough."""
+    w = GATE_WINDOWS.get(gate)
+    if w is None:
+        if gate not in GATE_WINDOWS:
+            raise SystemExit(f"unknown gate '{gate}' (allowed: {sorted(GATE_WINDOWS)})")
+        return pred
+    sma = close.rolling(w, min_periods=w).mean()
+    ok = close.reindex(pred.index) > sma.reindex(pred.index)
+    return pred.where(ok.fillna(False), 0.0)
+
+
 def run(
     pairs: list[str],
     data_dir,
@@ -43,10 +58,12 @@ def run(
     horizon: int = DEFAULT_HORIZON,
     thresholds: list[float] | None = None,
     windows: int = DEFAULT_WINDOWS,
+    gates: list[str] | None = None,
     log=print,
 ) -> int:
     prods = prods or DEFAULT_PRODUCERS
     thresholds = thresholds if thresholds is not None else DEFAULT_THRESHOLDS
+    gates = gates or DEFAULT_GATES
     conn = ledger.connect(data_dir / "ledger.db")
     rows: list[dict] = []
     failures = 0
@@ -70,59 +87,63 @@ def run(
             vol = sweep.trailing_vol(close, horizon)
 
             for k in thresholds:
-                pred_m = sweep.apply_threshold(pred_full, vol, k)
-                for wi, (a, b) in enumerate(spans):
-                    pos = list(range(a, max(b - horizon, a + 1), horizon))
-                    if len(pos) < 5:
-                        continue
-                    realized = pd.Series(
-                        fwd.to_numpy()[pos],
-                        index=pd.Index([bars.index[p] for p in pos], name="ts"),
-                    )
-                    window = (str(realized.index[0]), str(realized.index[-1]))
-                    p_o = pred_m.reindex(realized.index)
-                    try:
-                        tm, rets = backtest.simulate(
-                            p_o, close, horizon, periods_per_year=ppy
+                pred_k = sweep.apply_threshold(pred_full, vol, k)
+                for gate in gates:
+                    pred_m = apply_gate(pred_k, close, gate)
+                    for wi, (a, b) in enumerate(spans):
+                        pos = list(range(a, max(b - horizon, a + 1), horizon))
+                        if len(pos) < 5:
+                            continue
+                        realized = pd.Series(
+                            fwd.to_numpy()[pos],
+                            index=pd.Index([bars.index[p] for p in pos], name="ts"),
                         )
-                        # identical params for every window — validation adds no trials
-                        params = {
-                            "walkforward": True, "producer": producer, "h": horizon,
-                            "k": k, "source": source, "start": START,
-                            "fee_bps": backtest.FEE_BPS, "slip_bps": backtest.SLIP_BPS,
-                        }
-                        met: dict = dict(tm)
-                        if tm.get("trades", 0) >= 10:
-                            d = validation.deflated_sharpe(
-                                rets, validation.distinct_trials(conn, producer), ppy
+                        window = (str(realized.index[0]), str(realized.index[-1]))
+                        p_o = pred_m.reindex(realized.index)
+                        try:
+                            tm, rets = backtest.simulate(
+                                p_o, close, horizon, periods_per_year=ppy
                             )
-                            met["dsr"] = d.get("dsr")
-                            met["n_trials"] = d.get("n_trials")
-                        ledger.add(producer, params, window, n=tm.get("trades"),
-                                   metrics=met, status="ok", conn=conn)
-                        rows.append({
-                            "pair": pair, "producer": producer, "k": k,
-                            "win_idx": wi, "period": f"{window[0][:10]}→{window[1][:10]}",
-                            **met,
-                        })
-                        log(
-                            f"  {pair} {producer} k={k} win{wi:>2} "
-                            f"{window[0][:10]}→{window[1][:10]} trades={tm.get('trades')} "
-                            f"exp30={tm.get('exp_rtt30')} dd={tm.get('max_dd')} dsr={met.get('dsr')}",
-                            flush=True,
-                        )
-                    except Exception as e:
-                        failures += 1
-                        msg = f"{type(e).__name__}: {e}"[:500]
-                        ledger.add(producer, {"walkforward": True, "h": horizon, "k": k},
-                                   window, status="failed", error=msg, conn=conn)
-                        log(f"  {pair} {producer} k={k} win{wi} FAILED — {msg}", flush=True)
+                            # identical params per (k, gate) — validation adds no trials
+                            params = {
+                                "walkforward": True, "producer": producer, "h": horizon,
+                                "k": k, "gate": gate, "source": source, "start": START,
+                                "fee_bps": backtest.FEE_BPS, "slip_bps": backtest.SLIP_BPS,
+                            }
+                            met: dict = dict(tm)
+                            if tm.get("trades", 0) >= 10:
+                                d = validation.deflated_sharpe(
+                                    rets, validation.distinct_trials(conn, producer), ppy
+                                )
+                                met["dsr"] = d.get("dsr")
+                                met["n_trials"] = d.get("n_trials")
+                            ledger.add(producer, params, window, n=tm.get("trades"),
+                                       metrics=met, status="ok", conn=conn)
+                            rows.append({
+                                "pair": pair, "producer": producer, "k": k, "gate": gate,
+                                "win_idx": wi,
+                                "period": f"{window[0][:10]}→{window[1][:10]}",
+                                **met,
+                            })
+                            log(
+                                f"  {pair} {producer} k={k} {gate} win{wi:>2} "
+                                f"{window[0][:10]}→{window[1][:10]} trades={tm.get('trades')} "
+                                f"exp30={tm.get('exp_rtt30')} dd={tm.get('max_dd')} dsr={met.get('dsr')}",
+                                flush=True,
+                            )
+                        except Exception as e:
+                            failures += 1
+                            msg = f"{type(e).__name__}: {e}"[:500]
+                            ledger.add(producer, {"walkforward": True, "h": horizon,
+                                                  "k": k, "gate": gate},
+                                       window, status="failed", error=msg, conn=conn)
+                            log(f"  {pair} {producer} k={k} {gate} win{wi} FAILED — {msg}", flush=True)
     conn.close()
-    _report(rows, data_dir, prods, horizon, thresholds, windows)
+    _report(rows, data_dir, prods, horizon, thresholds, windows, gates)
     return failures
 
 
-def _report(rows, data_dir, prods, horizon, thresholds, windows) -> None:
+def _report(rows, data_dir, prods, horizon, thresholds, windows, gates) -> None:
     ts = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     out_dir = data_dir / "bench"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -132,17 +153,20 @@ def _report(rows, data_dir, prods, horizon, thresholds, windows) -> None:
         f"# Athena walk-forward — {ts}",
         "",
         f"frozen config: producers={prods} · h={horizon}h · stride=h · k thresholds={thresholds} · "
-        f"{windows} contiguous windows over full {START}→ history · costs {backtest.FEE_BPS}+{backtest.SLIP_BPS}bps/side",
+        f"gates={gates} · {windows} contiguous windows over full {START}→ history · "
+        f"costs {backtest.FEE_BPS}+{backtest.SLIP_BPS}bps/side",
         "",
-        "Validation only: identical params every window (selection charged once in DSR N).",
+        "Validation only: identical params per (k, gate) — selection charged once in DSR N.",
         "",
     ]
-    # per (pair, producer, k): windows table + pooled summary
+    # per (pair, producer, k, gate): windows table + pooled summary
     combos: dict[tuple, list[dict]] = {}
     for r in rows:
-        combos.setdefault((r["pair"], r["producer"], r["k"]), []).append(r)
+        combos.setdefault(
+            (r["pair"], r["producer"], r["k"], r.get("gate", "none")), []
+        ).append(r)
 
-    for (pair, producer, k), rs in sorted(combos.items()):
+    for (pair, producer, k, gate), rs in sorted(combos.items()):
         rs.sort(key=lambda x: x["win_idx"])
         pos_w = [r for r in rs if (r.get("exp_rtt30") or 0) > 0]
         worst = min(rs, key=lambda x: x.get("exp_rtt30") or 0)
@@ -157,7 +181,7 @@ def _report(rows, data_dir, prods, horizon, thresholds, windows) -> None:
             net *= 1.0 + (r.get("net_total_rtt30") or 0)
         net -= 1.0
         lines += [
-            f"## {pair} · {producer} · k={k}",
+            f"## {pair} · {producer} · k={k} · gate={gate}",
             "",
             f"**windows positive after costs: {len(pos_w)}/{len(rs)}** · "
             f"worst window exp {worst.get('exp_rtt30')} ({worst['period']})",

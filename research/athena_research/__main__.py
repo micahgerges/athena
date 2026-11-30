@@ -175,6 +175,24 @@ def cmd_selftest(args) -> int:
     except ValueError:
         check("wf rejects thin data", True)
 
+    # 12) regime gate: ex-ante SMA comparison; warmup/ties masked; none = passthrough
+    g_idx = pd.date_range("2024-01-01", periods=120, freq="h", tz="UTC")
+    g_pred = pd.Series(1.0, index=g_idx)
+    up = pd.Series(np.arange(100.0, 220.0), index=g_idx)      # strictly ascending
+    down = pd.Series(np.arange(220.0, 100.0, -1.0), index=g_idx)  # strictly descending
+    g_up = walkforward.apply_gate(g_pred, up, "sma100")
+    g_dn = walkforward.apply_gate(g_pred, down, "sma100")
+    check("gate keeps above-SMA", float(g_up.iloc[119]) == 1.0, str(g_up.iloc[95:105].tolist()))
+    check("gate warmup masked", float(g_up.iloc[50]) == 0.0, str(g_up.iloc[50]))
+    check("gate blocks below-SMA", float(g_dn.iloc[119]) == 0.0 and float(g_dn.iloc[105]) == 0.0,
+          str(g_dn.iloc[100:110].tolist()))
+    check("gate none passthrough", walkforward.apply_gate(g_pred, up, "none").equals(g_pred))
+    try:
+        walkforward.apply_gate(g_pred, up, "sma_toy")
+        check("gate unknown rejected", False)
+    except SystemExit:
+        check("gate unknown rejected", True)
+
     if failures:
         print(f"selftest: {len(failures)} FAILED ({failures})")
         return 1
@@ -258,6 +276,7 @@ def cmd_walkforward(args) -> int:
         horizon=args.horizon,
         thresholds=[float(x) for x in args.thresholds.split(",")],
         windows=args.windows,
+        gates=[g for g in args.gates.split(",") if g],
     )
     print(f"walkforward done — {failures} recorded failure(s)")
     return 0
@@ -301,6 +320,8 @@ def main(argv=None) -> int:
     p.add_argument("--horizon", type=int, default=48)
     p.add_argument("--thresholds", default="0,1.0")
     p.add_argument("--windows", type=int, default=12)
+    p.add_argument("--gates", default="none,sma200,sma100",
+                   help="regime gates: none | sma200 (primary) | sma100")
 
     args = ap.parse_args(argv)
     {"selftest": cmd_selftest, "download": cmd_download,
