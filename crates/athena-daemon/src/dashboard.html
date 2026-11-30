@@ -102,7 +102,8 @@
     <div class="card"><div class="k">HWM equity</div><div class="v" id="hwm">–</div><div class="s">state.json until M3 reconcile</div></div>
     <div class="card"><div class="k">Daily PnL</div><div class="v" id="pnl">–</div><div class="s" id="pnlSub">UTC day</div></div>
     <div class="card"><div class="k">Kill switch</div><div class="v" id="kill">–</div><div class="s" id="killSub">–</div></div>
-    <div class="card"><div class="k">Paused</div><div class="v" id="paused">–</div><div class="s">operator gate</div></div>
+    <div class="card"><div class="k">Readiness</div><div class="v" id="ready" style="font-size:17px">–</div><div class="s" id="readySub">DESIGN §7 gates</div></div>
+    <div class="card"><div class="k">PBO (overfit risk)</div><div class="v" id="pbo" style="font-size:17px">–</div><div class="s">CSCV · lower is better</div></div>
     <div class="card"><div class="k">Journal events</div><div class="v" id="events">–</div><div class="s">append-only</div></div>
   </div>
 
@@ -308,8 +309,18 @@ function renderStatus(s) {
   document.getElementById('killSub').textContent = s.kill
     ? `"${s.kill.reason}" @ ${s.kill.tripped_at.slice(0, 19)}Z` : 'no trip';
 
-  document.getElementById('paused').textContent = s.paused ? 'YES' : 'no';
-  document.getElementById('paused').className = 'v ' + (s.paused ? '' : 'pos');
+  const pausedEl = null; // paused state shown by the status pill
+  const v = s.verdicts || {};
+  const rv = document.getElementById('ready');
+  const verdict = (v.readiness && v.readiness.verdict) || '–';
+  rv.textContent = verdict;
+  rv.className = 'v ' + (verdict.startsWith('READY') ? 'pos'
+                        : verdict.includes('NOT') ? 'neg' : '');
+  document.getElementById('readySub').textContent =
+    (v.readiness && v.readiness.candidate) ? v.readiness.candidate : 'DESIGN §7 gates';
+  const pboEl = document.getElementById('pbo');
+  pboEl.textContent = (v.pbo || []).length
+    ? v.pbo.map(p => `${p.pair} ${p.pbo}`).join(' · ') : '–';
   document.getElementById('events').textContent = s.journal_events;
 
   const n = document.getElementById('notifyBadge');

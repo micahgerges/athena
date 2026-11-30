@@ -22,7 +22,7 @@ use axum::{
 };
 use clap::{Parser, Subcommand};
 use chrono::Utc;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -248,6 +248,56 @@ async fn h_index() -> Html<&'static str> {
     Html(DASHBOARD_PAGE)
 }
 
+/// Newest readiness verdict + PBO values, parsed from report files
+/// (the dashboard's "is it ready / is it overfit" headline).
+fn bench_verdicts(data_dir: &Path) -> serde_json::Value {
+    let mut readiness = json!({"verdict": Value::Null, "candidate": Value::Null});
+    let mut pbo: Vec<serde_json::Value> = Vec::new();
+    let d = data_dir.join("bench");
+    let mut newest = |prefix: &str| -> Option<PathBuf> {
+        let rd = fs::read_dir(&d).ok()?;
+        let mut files: Vec<PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n.starts_with(prefix) && n.ends_with(".md"))
+                    .unwrap_or(false)
+            })
+            .collect();
+        files.sort();
+        files.pop()
+    };
+    if let Some(path) = newest("readiness-") {
+        if let Ok(text) = fs::read_to_string(&path) {
+            for line in text.lines() {
+                if let Some(v) = line.strip_prefix("## OVERALL: ") {
+                    readiness["verdict"] = json!(v.trim());
+                }
+                if let Some(v) = line.strip_prefix("**CANDIDATE: ") {
+                    readiness["candidate"] = json!(v.trim_end_matches('*'));
+                }
+            }
+        }
+    }
+    if let Some(path) = newest("pbo-") {
+        if let Ok(text) = fs::read_to_string(&path) {
+            for line in text.lines() {
+                // - **BTC/USDT**: PBO = **0.3582** over ...
+                let parts: Vec<&str> = line.split("**").collect();
+                if line.starts_with("- **") && parts.len() >= 4 {
+                    let pair = parts[1].replace("/USDT", "");
+                    if let Ok(v) = parts[3].parse::<f64>() {
+                        pbo.push(json!({"pair": pair, "pbo": format!("{v:.2}")}));
+                    }
+                }
+            }
+        }
+    }
+    json!({"readiness": readiness, "pbo": pbo})
+}
+
 async fn h_status(State(app): State<Arc<App>>) -> impl IntoResponse {
     let ctx = match ctx_of(&app) {
         Ok(c) => c,
@@ -276,6 +326,7 @@ async fn h_status(State(app): State<Arc<App>>) -> impl IntoResponse {
             "pairs": bars::ChartCfg::load(&app.config_dir).pairs,
             "interval_minutes": bars::ChartCfg::load(&app.config_dir).interval_minutes,
         },
+        "verdicts": bench_verdicts(&app.data_dir),
         "controls_locked": app.token.is_none(),
     });
     Json(body).into_response()
