@@ -5,9 +5,12 @@ A portable, self-improving crypto trading **harness**: deterministic Rust core
 baselines + LLM reasoning), append-only evidence journal, and a bounded
 self-improvement loop. The LLM reasons, learns, and explains — it never executes.
 
-**Status: M0.6** — repo skeleton, risk gate + kill switch, journal,
-pause/kill CLI + web dashboard with live TradingView charts, Signal notifier
-(dry-run), USB-restore drill. No live trading yet.
+**Status: M2 in progress** — M0 (harness skeleton, risk gate, kill switch,
+journal, restore drill), M0.5/0.6 (dashboard + TradingView charts + Signal
+notifier), M1 (Parquet data plane, baseline suite, Kronos/Chronos/LightGBM
+bench, trial ledger, producer ranking) all shipped. First cost-aware verdict:
+*nobody survives 30bps round-trip at 12h yet* — chronos_flip is the DSR
+leader; the variant sweep hunts combinations that survive costs.
 
 ## Layout
 
