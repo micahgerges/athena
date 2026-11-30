@@ -320,8 +320,9 @@ def demo_signals() -> list[dict]:
     ]
 
 
-def run_mirror(demo: bool, tp: float, sl: float, max_hold: int) -> int:
+def run_mirror(demo: bool, tp: float, sl: float, max_hold: int, no_safety: bool = False) -> int:
     data_dir = pathlib.Path(os.environ.get("ATHENA_DATA", "/app/data"))
+    config_dir = pathlib.Path(os.environ.get("ATHENA_CONFIG", "/app/config"))
     halted = system_halted(data_dir)
     if halted:
         print(f"copy-mirror: HALTED ({halted}) — honoring the system flag")
@@ -331,11 +332,40 @@ def run_mirror(demo: bool, tp: float, sl: float, max_hold: int) -> int:
         print("copy-mirror: no signals — add data/copy/signals.jsonl rows or use --demo")
         return 1
 
+    from . import safety as safety_mod
+
+    rules = {"enabled": False} if no_safety else safety_mod.load_rules(config_dir)
+    safety_active = bool(rules.get("enabled", False))
+    safety_rows: list[tuple] = []
+    safety_passed = 0
+    safety_vetoed = 0
+
     trades = []
     errors = 0
     for sig in signals:
+        mint = sig.get("token_mint", "")
+        if safety_active:
+            try:
+                rep = safety_mod.evaluate_token(mint, rules)
+            except Exception as e:
+                # a failed CHECK is a failed verification — never a pass
+                rep = {"verdict": "fail", "results": [], "failures": [f"adapter error: {e}"],
+                       "unverified_critical": [], "n_checks": 0, "n_pass": 0, "n_skip": 0}
+            safety_rows.append((sig.get("id", "?"), mint[:14], rep))
+            if rep["verdict"] != "pass":
+                reasons = rep.get("failures", []) + [
+                    f"unverified:{r}" for r in rep.get("unverified_critical", [])
+                ]
+                print(f"  {sig.get('id')}: SAFETY VETO — {'; '.join(reasons) or 'fail'}")
+                safety_vetoed += 1
+                continue
+            safety_passed += 1
+            print(
+                f"  {sig.get('id')}: safety pass "
+                f"({rep['n_pass']}/{rep['n_checks']} checks, {rep['n_skip']} skipped)"
+            )
         try:
-            pool = resolve_pool(sig["token_mint"])
+            pool = resolve_pool(mint)
             if not pool:
                 print(f"  {sig.get('id')}: no pool for token — skipped")
                 errors += 1
@@ -370,6 +400,8 @@ def run_mirror(demo: bool, tp: float, sl: float, max_hold: int) -> int:
         "",
         f"signals: {len(signals)} · trades: {len(trades)} · errors/skips: {errors} · "
         f"demo={demo}",
+        f"safety: {'ACTIVE' if safety_active else 'bypassed'} · "
+        f"passed {safety_passed} · vetoed {safety_vetoed}",
         f"costs: {MEME_FEE_BPS:.0f}bps fee + {MEME_SLIP_BPS:.0f}bps slip/side · "
         f"exit model = guide full-clip (tp=+{tp*100:.0f}% sl=-{sl*100:.0f}% "
         f"cap={max_hold}min) · tf by signal age (<12h → 1m, else 1h)",
@@ -387,6 +419,15 @@ def run_mirror(demo: bool, tp: float, sl: float, max_hold: int) -> int:
         wins = sum(1 for t in trades if t["net_pct"] > 0)
         net = sum(t["net_usd"] for t in trades)
         lines += ["", f"**win rate {wins}/{len(trades)} · net ${net:+.2f}**"]
+    if safety_rows:
+        lines += ["", "### safety detail (per signal)", ""]
+        for sid, m, rep in safety_rows:
+            detail = "; ".join(rep.get("failures", [])) or (
+                f"unverified: {', '.join(rep.get('unverified_critical', []))}"
+                if rep.get("unverified_critical")
+                else f"{rep.get('n_pass', 0)}/{rep.get('n_checks', 0)} checks ok"
+            )
+            lines.append(f"- {sid} ({m}): **{rep['verdict'].upper()}** — {detail}")
     report.write_text("\n".join(lines) + "\n")
     print(f"copy-mirror report → {report}")
 
@@ -397,7 +438,8 @@ def run_mirror(demo: bool, tp: float, sl: float, max_hold: int) -> int:
     led.add(
         "copy_mirror",
         {"copy_mirror": True, "demo": demo, "tp": tp, "sl": sl,
-         "max_hold": max_hold, "fee_bps": MEME_FEE_BPS, "slip_bps": MEME_SLIP_BPS},
+         "max_hold": max_hold, "fee_bps": MEME_FEE_BPS, "slip_bps": MEME_SLIP_BPS,
+         "safety": safety_active, "safety_vetoed": safety_vetoed},
         (str(trades[0]["signal_ts"]) if trades else "none",
          str(trades[-1]["signal_ts"]) if trades else "none"),
         n=len(trades),
@@ -407,9 +449,11 @@ def run_mirror(demo: bool, tp: float, sl: float, max_hold: int) -> int:
             "win_rate": round(sum(1 for t in trades if t["net_pct"] > 0) / len(trades), 4)
             if trades else None,
             "errors": errors,
+            "safety_passed": safety_passed,
+            "safety_vetoed": safety_vetoed,
         },
-        status="ok" if not errors else "ok",
+        status="ok",
         conn=conn,
     )
     conn.close()
-    return 0 if trades else 1
+    return 0 if (trades or safety_vetoed) else 1

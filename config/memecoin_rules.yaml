@@ -1,0 +1,48 @@
+# Memecoin pre-trade rules — OWNER-OWNED checklist. The harness applies
+# this file; it can never rewrite it (same principle as risk.yaml).
+#
+# Thresholds research-backed 2026-11-30 (see WALKTHROUGH copy intel +
+# fomotop.money/guide + the sourced rule table in the day's report):
+#   - graduation: pump.fun `complete` flag; only ~2.75% of launches graduate
+#     and only 43.8% of graduates keep $5k liq at 30min → gate, not safety label
+#   - volume window: the $60K–$4M shape is an operator heuristic (no canonical
+#     source); the liquidity math is the real anchor → hence min + max + the
+#     vol/liq wash detector (<10x)
+#   - holders: top-10 <30% (research: >50% = hard fail), single <10%,
+#     dev/mint/freeze authority checks per RugCheck
+#   - social: presence is a cheap gate; story/quality is an LLM bonus scorer
+#     (measured weight: on-chain structure 72% vs social 28%) → NOT critical
+#
+# CRITICAL rules (code: safety.CRITICAL) cannot pass via "skip" — unverified
+# critical = no trade. Everything else may skip when data is absent.
+
+enabled: true
+
+age:
+  min_minutes: 30          # first minutes belong to bots/rugs
+  max_hours: 48            # too old + never traded = dead
+
+liquidity:
+  min_usd: 25000           # hard floor (research: <$50k = double-digit exit slippage)
+  min_liq_over_mcap: 0.03  # depth relative to valuation
+
+volume:                    # your $60K–$4M window, plus wash detection
+  min_24h_usd: 60000
+  max_24h_usd: 4000000
+  max_vol_over_liq: 10.0   # >10x vol/liq in 24h ≈ wash trading
+
+graduation:
+  mode: if_pump            # off | if_pump (pump token must be complete) | require
+
+holders:                   # RugCheck (keyless, 1 rps)
+  max_top10_pct: 30.0      # excluding LP
+  max_single_pct: 10.0     # any one non-LP wallet
+  min_count: 50
+
+mechanics:                 # RugCheck
+  require_mint_revoked: true
+  require_freeze_revoked: true
+  max_rugcheck_score: 1000 # <1000 = "Good" band
+
+social:
+  require_any: true         # ≥1 linked social on the pair (DexScreener)

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import sys
 
 import numpy as np
@@ -275,6 +276,72 @@ def cmd_selftest(args) -> int:
     tr4 = copy_mod.simulate_signal(sig, bars_none, 0.30, 0.20, 60, 50.0, 200.0, "minute")
     check("mirror no-fill", tr4 is None, str(tr4))
 
+    # 18) safety checklist logic (injected fetchers — zero network)
+    from . import safety
+
+    now = dt.datetime.now(dt.timezone.utc)
+    rules = {
+        "enabled": True,
+        "age": {"min_minutes": 30, "max_hours": 48},
+        "liquidity": {"min_usd": 1000, "min_liq_over_mcap": 0.03},
+        "volume": {"min_24h_usd": 1000, "max_24h_usd": 4_000_000, "max_vol_over_liq": 10.0},
+        "graduation": {"mode": "if_pump"},
+        "holders": {"max_top10_pct": 30, "max_single_pct": 10, "min_count": 50},
+        "mechanics": {"require_mint_revoked": True, "require_freeze_revoked": True,
+                      "max_rugcheck_score": 1000},
+        "social": {"require_any": True},
+    }
+    dex_ok = {
+        "liquidity": {"usd": 50000}, "volume": {"h24": 100000},
+        "marketCap": 1000000,
+        "pairCreatedAt": (now - dt.timedelta(hours=2)).isoformat(),
+        "info": {"socials": [{"type": "twitter"}]},
+    }
+    rc_ok = {"mintAuthority": None, "freezeAuthority": None, "score": 100,
+             "topHoldersPct": 15.0, "totalHolders": 300,
+             "topHolders": [{"owner": "a", "pct": 6.0}]}
+    base = {"dexscreener": lambda m: dex_ok, "rugcheck": lambda m: rc_ok,
+            "pump": lambda m: {"complete": True}}
+
+    rep = safety.evaluate_token("m", rules, fetchers=base, now=now)
+    check("safety all-pass", rep["verdict"] == "pass", str(rep))
+
+    f_liquidity = dict(base); f_liquidity["dexscreener"] = lambda m: {**dex_ok, "liquidity": {"usd": 500}}
+    rep2 = safety.evaluate_token("m", rules, fetchers=f_liquidity, now=now)
+    check("safety liquidity veto", rep2["verdict"] == "fail"
+          and any("min_liquidity" in x for x in rep2["failures"]), str(rep2["failures"]))
+
+    f_holders = dict(base)
+    f_holders["rugcheck"] = lambda m: {**rc_ok,
+                                       "topHolders": [{"address": "whale", "pct": 55.0},
+                                                      {"address": "b", "pct": 4.0}]}
+    rep3 = safety.evaluate_token("m", rules, fetchers=f_holders, now=now)
+    check("safety concentration veto", rep3["verdict"] == "fail"
+          and any("max_top10" in x for x in rep3["failures"]), str(rep3["failures"]))
+
+    f_grad = dict(base); f_grad["pump"] = lambda m: {"complete": False}
+    rep4 = safety.evaluate_token("m", rules, fetchers=f_grad, now=now)
+    check("safety graduation veto", rep4["verdict"] == "fail", str(rep4["failures"]))
+
+    f_nopump = dict(base); f_nopump["pump"] = lambda m: None
+    rep5 = safety.evaluate_token("m", rules, fetchers=f_nopump, now=now)
+    grad_row = next((r for r in rep5["results"] if r["rule"] == "graduation"),
+                    {"status": "?"})
+    check("safety non-pump = na, verdict pass",
+          grad_row["status"] == "na" and rep5["verdict"] == "pass",
+          f"{grad_row} / {rep5['verdict']}")
+
+    # critical rule with NO data = no trade (unverified critical)
+    f_nodex = dict(base); f_nodex["dexscreener"] = lambda m: None
+    rep6 = safety.evaluate_token("m", rules, fetchers=f_nodex, now=now)
+    check("safety unverified critical fails",
+          rep6["verdict"] == "fail" and "min_liquidity_usd" in rep6["unverified_critical"],
+          str(rep6))
+
+    check("safety disabled verdict",
+          safety.evaluate_token("m", {"enabled": False}, fetchers=base, now=now)["verdict"]
+          == "disabled")
+
     if failures:
         print(f"selftest: {len(failures)} FAILED ({failures})")
         return 1
@@ -392,7 +459,9 @@ def cmd_copy(args) -> int:
     from . import copy as copymod
 
     if args.mirror:
-        return copymod.run_mirror(args.demo, args.tp, args.sl, args.max_hold)
+        return copymod.run_mirror(
+            args.demo, args.tp, args.sl, args.max_hold, no_safety=args.no_safety
+        )
     return copymod.run(show=args.show)
 
 
@@ -452,6 +521,7 @@ def main(argv=None) -> int:
     p.add_argument("--show", type=int, default=15, help="rows to print")
     p.add_argument("--mirror", action="store_true", help="replay copy signals (offline sim)")
     p.add_argument("--demo", action="store_true", help="use labeled synthetic signals (mirror)")
+    p.add_argument("--no-safety", action="store_true", help="bypass the token checklist (journaled)")
     p.add_argument("--tp", type=float, default=0.30, help="take-profit fraction (mirror)")
     p.add_argument("--sl", type=float, default=0.20, help="stop-loss fraction (mirror)")
     p.add_argument("--max-hold", type=int, default=60, help="max hold MINUTES (mirror)")
