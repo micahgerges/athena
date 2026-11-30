@@ -308,18 +308,26 @@ pub fn send(cfg: &NotifyConfig, kind: &str, message: &str) -> Result<(), String>
         log_line(cfg, "SKIP_DISABLED", &format!("kind={kind} msg={flat}"));
         return Err("notifications disabled in config/notifications.yaml".into());
     }
-    let hour = local_hour(cfg)?;
-    if in_quiet(hour, cfg) {
-        log_line(
-            cfg,
-            "SKIP_QUIET",
-            &format!("kind={kind} hour={hour} quiet={}-{}", cfg.quiet_start, cfg.quiet_end),
-        );
-        return Err(format!("quiet hours ({hour:02}:00)"));
-    }
-    if !claim_cooldown(cfg) {
-        log_line(cfg, "SKIP_COOLDOWN", &format!("kind={kind}"));
-        return Err("cooldown active".into());
+    // Critical kinds (kill switch, halts) bypass quiet hours AND cooldown —
+    // the one event that SHOULD wake the owner at 3am. Everything else keeps
+    // the full flood-rule battery.
+    let critical = kind == "kill" || kind == "halt";
+    if !critical {
+        let hour = local_hour(cfg)?;
+        if in_quiet(hour, cfg) {
+            log_line(
+                cfg,
+                "SKIP_QUIET",
+                &format!("kind={kind} hour={hour} quiet={}-{}", cfg.quiet_start, cfg.quiet_end),
+            );
+            return Err(format!("quiet hours ({hour:02}:00)"));
+        }
+        if !claim_cooldown(cfg) {
+            log_line(cfg, "SKIP_COOLDOWN", &format!("kind={kind}"));
+            return Err("cooldown active".into());
+        }
+    } else {
+        log_line(cfg, "CRITICAL_BYPASS", &format!("kind={kind}"));
     }
     if !Path::new(&cfg.live_path).exists() {
         log_line(cfg, "DRY_SEND", &format!("kind={kind} msg={flat}"));
