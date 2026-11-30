@@ -646,6 +646,47 @@ async fn h_paper(State(app): State<Arc<App>>) -> impl IntoResponse {
     Json(paper::status_payload(&app.data_dir, &pf))
 }
 
+async fn h_copy(State(app): State<Arc<App>>) -> impl IntoResponse {
+    let mut out = json!({
+        "fetched_at": Value::Null, "total": 0,
+        "traders": Value::Null, "mirror": Value::Null,
+    });
+    if let Ok(raw) = fs::read_to_string(app.data_dir.join("copy/traders.json")) {
+        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+            out["fetched_at"] = v["fetched_at"].clone();
+            out["total"] = json!(v["traders"].as_array().map(|a| a.len()).unwrap_or(0));
+            let top: Vec<Value> = v["traders"]
+                .as_array()
+                .map(|a| a.iter().take(10).cloned().collect())
+                .unwrap_or_default();
+            out["traders"] = Value::Array(top);
+        }
+    }
+    if let Ok(rd) = fs::read_dir(app.data_dir.join("copy")) {
+        let mut files: Vec<PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n.starts_with("mirror-") && n.ends_with(".md"))
+                    .unwrap_or(false)
+            })
+            .collect();
+        files.sort();
+        if let Some(p) = files.pop() {
+            if let Ok(t) = fs::read_to_string(&p) {
+                let head: String = t.lines().take(12).collect::<Vec<_>>().join("\n");
+                out["mirror"] = json!({
+                    "file": p.file_name().unwrap().to_str().unwrap(),
+                    "head": head,
+                });
+            }
+        }
+    }
+    Json(out)
+}
+
 async fn h_chat_sessions(State(app): State<Arc<App>>) -> impl IntoResponse {
     Json(serde_json::Value::Array(chat::list_sessions(&app.data_dir)))
 }
@@ -727,6 +768,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/bars", get(h_bars))
         .route("/api/producers", get(h_producers))
         .route("/api/paper", get(h_paper))
+        .route("/api/copy", get(h_copy))
         .route("/api/chat/sessions", get(h_chat_sessions))
         .route("/api/chat/messages", get(h_chat_messages))
         .route("/api/chat", post(h_chat))

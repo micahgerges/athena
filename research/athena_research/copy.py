@@ -253,9 +253,11 @@ def simulate_signal(
     held = 0
     exit_px = None
     exit_reason = None
-    for p in after[1:]:
+    # Exit checks start AT the entry bar: we enter at its OPEN, so its own
+    # high/low are live after that point (standard backtest semantics —
+    # same-bar stop-outs must count; SL checked before TP on any bar).
+    for p in after:
         held += 1
-        # conservative: same-bar TP+SL → assume stop first
         if p[3] <= sl:
             exit_px, exit_reason = sl, "sl"
             break

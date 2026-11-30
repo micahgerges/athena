@@ -26,6 +26,19 @@ configs:
   - id: btc-mom20-48h-k1
     pair: BTC/USD
     producer: mom20
+    gate: none
+    horizon: 48
+    k: 1.0
+    position_frac: 0.25
+    stop_distance_frac: 0.04
+
+  # Third evidence channel: the ewma runner with the sma200 gate (its best
+  # walk-forward variant, +36% pooled) — live-window evidence for the
+  # gate-vs-no-gate question the offline data argues about.
+  - id: ewma-sma200-48h-k1
+    pair: ETH/USD
+    producer: ewma094
+    gate: sma200
     horizon: 48
     k: 1.0
     position_frac: 0.25

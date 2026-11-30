@@ -27,6 +27,8 @@ pub struct PaperCfg {
     pub pair: String,
     #[serde(default = "d_producer")]
     pub producer: String,
+    #[serde(default)]
+    pub gate: String,
     pub horizon: usize,
     #[serde(default)]
     pub k: f64,
@@ -338,19 +340,68 @@ pub fn trailing_vol(closes: &[f64], i: usize, h: usize, window: usize) -> f64 {
     var.sqrt()
 }
 
-/// Research parity: |signal| ≥ k × trailing vol (k=0 → no filter), then long-only.
-pub fn entry_signal(closes: &[f64], i: usize, h: usize, k: f64) -> f64 {
-    let s = mom20(closes, i);
-    if s <= 0.0 {
+/// Research parity: |signal| ≥ k × trailing vol (k=0 → no filter), producer
+/// + regime gate dispatch, then long-only.
+pub fn entry_signal(
+    closes: &[f64],
+    i: usize,
+    h: usize,
+    k: f64,
+    producer: &str,
+    gate: &str,
+) -> f64 {
+    let raw = match producer {
+        "mom20" => mom20(closes, i),
+        "ewma094" => ewma094(closes, i, h),
+        _ => return 0.0, // unknown producer → never trades
+    };
+    if raw <= 0.0 {
+        return 0.0;
+    }
+    if !passes_gate(closes, i, gate) {
         return 0.0;
     }
     if k > 0.0 {
         let vol = trailing_vol(closes, i, h, 24);
-        if !(s.abs() >= k * vol) {
+        if !(raw.abs() >= k * vol) {
             return 0.0;
         }
     }
-    s
+    raw
+}
+
+/// RiskMetrics EWMA of per-bar returns (alpha = 0.06 ⇔ λ=0.94),
+/// min 10 periods, scaled to the h-bar horizon — research parity with
+/// baselines.ewma_forecast (pandas ewm adjust=True ≡ this recursion).
+pub fn ewma094(closes: &[f64], i: usize, h: usize) -> f64 {
+    let mut count = 0usize;
+    let mut ewm = f64::NAN;
+    for j in 1..=i {
+        if closes[j - 1] == 0.0 {
+            continue;
+        }
+        let r = closes[j] / closes[j - 1] - 1.0;
+        ewm = if ewm.is_nan() { r } else { (1.0 - 0.06) * ewm + 0.06 * r };
+        count += 1;
+    }
+    if count < 10 {
+        return 0.0;
+    }
+    ewm * h as f64
+}
+
+/// Regime gate: "none" (passthrough) or close > SMA(window).
+pub fn passes_gate(closes: &[f64], i: usize, gate: &str) -> bool {
+    let w = match gate {
+        "none" | "" => return true,
+        "sma200" => 200,
+        _ => return true, // unknown gate → passthrough (documented)
+    };
+    if i + 1 < w {
+        return false; // warmup → conservative no-trade
+    }
+    let mean = closes[i + 1 - w..=i].iter().sum::<f64>() / w as f64;
+    closes[i] > mean
 }
 
 // ---------------------------------------------------------------- tick
@@ -455,7 +506,7 @@ pub fn tick(
         if store.position(&cfg.id).is_some() {
             continue;
         }
-        let sig = entry_signal(&closes, i, cfg.horizon, cfg.k);
+        let sig = entry_signal(&closes, i, cfg.horizon, cfg.k, &cfg.producer, &cfg.gate);
         if sig <= 0.0 {
             continue;
         }
@@ -568,7 +619,7 @@ mod tests {
     #[test]
     fn vol_threshold_filters_weak_signals() {
         let c = uptrend(400);
-        assert!(entry_signal(&c, 399, 48, 0.0) > 0.0); // no filter → passes
+        assert!(entry_signal(&c, 399, 48, 0.0, "mom20", "none") > 0.0); // no filter → passes
 
         // Regime segments → real variance in h-bar returns (a constant-growth
         // series has ~zero vol, which would make any-k tests vacuous).
@@ -586,12 +637,12 @@ mod tests {
         let vol = trailing_vol(&z, 399, 48, 24);
         assert!(s > 0.0, "recent momentum must be positive, got {s}");
         assert!(vol.is_finite() && vol > 0.0, "vol must be real, got {vol}");
-        assert!(entry_signal(&z, 399, 48, 0.0) > 0.0);
+        assert!(entry_signal(&z, 399, 48, 0.0, "mom20", "none") > 0.0);
         // k twice the signal/vol ratio → |s| < k*vol → must be masked (exact)
-        assert_eq!(entry_signal(&z, 399, 48, (s / vol) * 2.0), 0.0);
+        assert_eq!(entry_signal(&z, 399, 48, (s / vol) * 2.0, "mom20", "none"), 0.0);
 
         let flat = vec![100.0; 400];
-        assert_eq!(entry_signal(&flat, 399, 48, 0.0), 0.0); // no momentum → no entry
+        assert_eq!(entry_signal(&flat, 399, 48, 0.0, "mom20", "none"), 0.0); // no momentum → no entry
     }
 
     #[test]
@@ -600,7 +651,27 @@ mod tests {
         let c = uptrend(60);
         let v = trailing_vol(&c, 50, 48, 24); // only h-rets from j>=48 → 3 vals < 8
         assert!(v.is_infinite());
-        assert_eq!(entry_signal(&c, 50, 48, 0.5), 0.0);
+        assert_eq!(entry_signal(&c, 50, 48, 0.5, "mom20", "none"), 0.0);
+    }
+
+    #[test]
+    fn entry_signal_respects_producer_and_gate() {
+        let c = uptrend(400);
+        // default producer (mom20) passes on an uptrend with no gate
+        assert!(entry_signal(&c, 399, 48, 0.0, "mom20", "none") > 0.0);
+        // unknown producer never trades
+        assert_eq!(entry_signal(&c, 399, 48, 0.0, "nope", "none"), 0.0);
+        // warmup: too few bars for sma200 → gate blocks
+        let short: Vec<f64> = uptrend(150);
+        assert_eq!(entry_signal(&short, 149, 48, 0.0, "mom20", "sma200"), 0.0);
+        // sma200 passes when price is above the average (uptrend, late bars)
+        assert!(entry_signal(&c, 399, 48, 0.0, "mom20", "sma200") > 0.0);
+        // ewma094 producer positive on an uptrend
+        assert!(entry_signal(&c, 399, 48, 0.0, "ewma094", "none") > 0.0);
+        // flat series → no momentum anywhere
+        let flat = vec![100.0; 400];
+        assert_eq!(entry_signal(&flat, 399, 48, 0.0, "mom20", "none"), 0.0);
+        assert_eq!(entry_signal(&flat, 399, 48, 0.0, "ewma094", "none"), 0.0);
     }
 
     #[test]

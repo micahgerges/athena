@@ -251,6 +251,30 @@ def cmd_selftest(args) -> int:
     check("td cells parsed", len(cells) == 9, str(len(cells)))
     check("wallet fragment", "6bQS" in cells[1], cells[1])
 
+    # 17) copy mirror simulation: tp exit, same-bar SL precedence, time, no-fill
+    base = 1_800_000_000
+    sig = {"id": "t", "token_mint": "x", "trader": "t",
+           "ts_unix": base, "size_usd": 50.0, "demo": True}
+    bars_tp = [[base - 60, 100, 100, 100, 100, 1.0],
+               [base + 60, 101, 140, 100.5, 130, 9.0],
+               [base + 120, 130, 131, 129, 130, 1.0]]
+    tr = copy_mod.simulate_signal(sig, bars_tp, 0.30, 0.20, 60, 50.0, 200.0, "minute")
+    check("mirror tp exit", tr is not None and tr["exit_reason"] == "tp", str(tr))
+    check("mirror entry has costs", tr is not None and tr["entry_px"] > 101.0, str(tr))
+    bars_sl = [[base - 60, 100, 100, 100, 100, 1.0],
+               [base + 60, 101, 140, 50, 60, 9.0]]
+    tr2 = copy_mod.simulate_signal(sig, bars_sl, 0.30, 0.20, 60, 50.0, 200.0, "minute")
+    check("mirror same-bar SL wins", tr2 is not None and tr2["exit_reason"] == "sl", str(tr2))
+    bars_time = [[base - 60, 100, 100, 100, 100, 1.0],
+                 [base + 60, 101, 102, 100.5, 101, 1.0],
+                 [base + 120, 101, 101, 100.9, 101, 1.0],
+                 [base + 180, 101, 101, 100.9, 101, 1.0]]
+    tr3 = copy_mod.simulate_signal(sig, bars_time, 0.30, 0.20, 2, 50.0, 200.0, "minute")
+    check("mirror time exit", tr3 is not None and tr3["exit_reason"] == "time", str(tr3))
+    bars_none = [[base - 120, 100, 100, 100, 100, 1.0]]
+    tr4 = copy_mod.simulate_signal(sig, bars_none, 0.30, 0.20, 60, 50.0, 200.0, "minute")
+    check("mirror no-fill", tr4 is None, str(tr4))
+
     if failures:
         print(f"selftest: {len(failures)} FAILED ({failures})")
         return 1

@@ -146,6 +146,14 @@
     <tbody id="paperTrades"><tr><td colspan="6" class="ts">no trades yet</td></tr></tbody>
   </table>
 
+  <h2>Copy pipeline <span class="tv" id="copyMeta">keyless · trust prior</span></h2>
+  <div class="grid" id="copyCards"><div class="card"><div class="v">–</div></div></div>
+  <table style="margin-top:8px">
+    <thead><tr><th>#</th><th>trader</th><th>win%</th><th>picks</th><th>trust</th><th>roi-bot%</th></tr></thead>
+    <tbody id="copyTop"><tr><td colspan="6" class="ts">loading…</td></tr></tbody>
+  </table>
+  <pre id="copyMirror" style="background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:12px;overflow-x:auto;margin-top:8px;white-space:pre-wrap"></pre>
+
   <h2>Controls</h2>
   <div class="controls">
     <button class="warn" onclick="act('pause')">Pause</button>
@@ -451,11 +459,33 @@ async function loadPaper() {
   } catch (e) { console.error('paper', e); }
 }
 
+// ---------- copy pipeline (scorecard + mirror reports) ----------
+async function loadCopy() {
+  try {
+    const c = await api('/api/copy');
+    document.getElementById('copyMeta').textContent = c.fetched_at
+      ? `scorecard ${String(c.fetched_at).slice(0, 10)} · ${c.total} tracked`
+      : 'no scorecard yet — run: copy --fetch';
+    const rows = c.traders || [];
+    document.getElementById('copyCards').innerHTML = `
+      <div class="card"><div class="k">tracked traders</div><div class="v">${c.total || 0}</div><div class="s">FomoTop leaderboard</div></div>
+      <div class="card"><div class="k">top trust</div><div class="v" style="font-size:15px">${rows[0] ? rows[0].handle : '–'}</div><div class="s">${rows[0] ? 'trust ' + rows[0].trust : ''}</div></div>
+      <div class="card"><div class="k">owner handle</div><div class="v" style="font-size:15px">${rows.some(r => (r.handle || '').toLowerCase() === 'princeofegypt') ? 'in list' : 'not tracked there'}</div><div class="s">fomo.family: princeofegypt</div></div>
+      <div class="card"><div class="k">last mirror</div><div class="v" style="font-size:13px">${c.mirror ? 'ran ✓' : 'never'}</div><div class="s">${c.mirror ? c.mirror.file.replace('mirror-', '').replace('.md', '') : 'copy --mirror'}</div></div>`;
+    document.getElementById('copyTop').innerHTML = rows.length
+      ? rows.map((t, i) => `<tr><td class="ts">${i + 1}</td><td class="kind">${t.handle}</td>
+          <td>${t.win_rate ?? '?'}</td><td class="ts">${t.picks_done}/${t.picks_total}</td>
+          <td>${t.trust}</td><td>${t.copy_roi_bot_pct ?? '–'}</td></tr>`).join('')
+      : '<tr><td colspan="6" class="ts">no scorecard yet</td></tr>';
+    document.getElementById('copyMirror').textContent = c.mirror ? c.mirror.head : '';
+  } catch (e) { console.error('copy', e); }
+}
+
 async function refresh() {
   try {
     const [s, ev] = await Promise.all([api('/api/status'), api('/api/events?limit=40')]);
     renderStatus(s); renderFeed(ev);
-    loadRoster(); loadPaper(); // own try/catch inside — never fails the refresh
+    loadRoster(); loadPaper(); loadCopy(); // own try/catch inside — never fails the refresh
     document.getElementById('clock').textContent = 'last refresh ' + new Date().toISOString().slice(11, 19) + 'Z';
   } catch (e) {
     document.getElementById('pill').className = 'pill killed';

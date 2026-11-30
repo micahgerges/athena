@@ -38,9 +38,24 @@ def mom1_forecast(bars: pd.DataFrame, h: int) -> pd.Series:
     return bars["close"].pct_change()
 
 
+def agreement_forecast(bars: pd.DataFrame, h: int) -> pd.Series:
+    """Registered trial (declared 2026-11-30, pre-declared bar: ETH pooled
+    > +74.1% AND >= 9/12 positive windows — i.e. beat the standing winner).
+
+    Conviction filter: trade ONLY when 20-bar momentum and the RiskMetrics
+    EWMA agree in sign. Disagreement → 0 (no trade). Thesis: agreement =
+    higher-conviction subset of mom20's trades (the k=1.0 insight, applied
+    across two different signal families instead of a magnitude threshold)."""
+    m = momentum_forecast(bars, h)
+    e = ewma_forecast(bars, h)
+    agree = (m > 0) & (e > 0) | (m < 0) & (e < 0)
+    return m.where(agree, 0.0)
+
+
 BASELINES = {
     "ewma094": ewma_forecast,
     "mom20": momentum_forecast,
     "rev5": reversal_forecast,
     "mom1": mom1_forecast,
+    "agreement": agreement_forecast,
 }
