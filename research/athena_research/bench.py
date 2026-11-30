@@ -79,7 +79,7 @@ def run(
             str(bars.index[pos[0]]),
             str(bars.index[min(pos[-1] + horizon, n - 1)]),
         )
-        print(f"\n=== {pair}: {n} bars · {len(pos)} origins · window {window[0]} → {window[1]}")
+        print(f"\n=== {pair}: {n} bars · {len(pos)} origins · window {window[0]} → {window[1]}", flush=True)
 
         jobs: dict[str, object] = {}
         for name, fn in baselines.BASELINES.items():
@@ -109,14 +109,15 @@ def run(
                 m = metrics(pred, realized)
                 ledger.add(name, params, window, n=m.get("n"), metrics=m, status="ok", conn=conn)
                 print(f"  {name:10s} n={m.get('n')} acc={m.get('accuracy')} "
-                      f"base={m.get('base_rate_up')} edge={m.get('edge_vs_base')} ic={m.get('ic')}")
+                      f"base={m.get('base_rate_up')} edge={m.get('edge_vs_base')} ic={m.get('ic')}",
+                      flush=True)
                 report_rows.append({"pair": pair, "producer": name, "status": "ok", **m})
             except Exception as e:
                 run_failures += 1
                 msg = f"{type(e).__name__}: {e}"
                 ledger.add(name, params, window, n=None, metrics=None, status="failed",
                            error=msg[:500], conn=conn)
-                print(f"  {name:10s} FAILED — {msg}")
+                print(f"  {name:10s} FAILED — {msg}", flush=True)
                 report_rows.append({"pair": pair, "producer": name, "status": f"failed: {msg}"})
         conn.close()
 

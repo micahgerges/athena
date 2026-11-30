@@ -42,9 +42,16 @@ services:
   #   docker compose --profile research run --rm research \
   #     python -m athena_research bench
   research:
-    build: ./research
+    build:
+      context: ./research
+      args:
+        # CPU default; GPU window: ATHENA_TORCH_INDEX=cu124 docker compose build research
+        TORCH_INDEX: ${ATHENA_TORCH_INDEX:-https://download.pytorch.org/whl/cpu}
     image: athena-research:0.1.0
     profiles: ["research"]
+    environment:
+      # cpu (default) | cuda — only with the CUDA-built image + GPU handoff
+      ATHENA_DEVICE: ${ATHENA_DEVICE:-cpu}
     volumes:
       - ./data:/app/data
       - ./config:/app/config:ro

@@ -1,5 +1,8 @@
 # Athena research sidecar — data plane + baselines + model benches.
-# Reproducible, self-hosted, CPU-only (never touches the DI GPU).
+# Reproducible, self-hosted. CPU torch by default; GPU windows via:
+#   ATHENA_TORCH_INDEX=cu124 docker compose build research   (2.5GB, one-time)
+# co-residency with DI's llama-server is NOT possible (771MB VRAM free) —
+# time-slice instead, see research/README.md § GPU.
 FROM python:3.12-slim
 
 RUN apt-get update \
@@ -8,8 +11,10 @@ RUN apt-get update \
 
 WORKDIR /app
 
-# 1) CPU-only torch FIRST — chronos must not pull the CUDA build.
-RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
+# 1) torch FIRST from the chosen index — chronos must not drag CUDA in when
+#    we want CPU (and vice versa when the arg flips).
+ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu
+RUN pip install --no-cache-dir torch --index-url ${TORCH_INDEX}
 
 # 2) everything else (chronos sees torch already installed)
 COPY requirements.txt .

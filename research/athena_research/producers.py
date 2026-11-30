@@ -10,10 +10,15 @@ dropout stays active at inference and forecasts are noisy. We call
 """
 from __future__ import annotations
 
+import os
 import random
 
 import numpy as np
 import pandas as pd
+
+# "cpu" (default — DI's llama-server owns the 3060 Ti, ~7/8GB) or "cuda"
+# for a time-sliced GPU window. See research/README.md § GPU.
+DEVICE = os.environ.get("ATHENA_DEVICE", "cpu")
 
 
 class ProducerError(RuntimeError):
@@ -110,11 +115,17 @@ def kronos_forecast(
     np.random.seed(seed)
     torch.manual_seed(seed)
     torch.set_num_threads(4)
+    if DEVICE.startswith("cuda") and not torch.cuda.is_available():
+        raise ProducerError(
+            "ATHENA_DEVICE=cuda but torch has no CUDA build — rebuild with "
+            "ATHENA_TORCH_INDEX=cu124 docker compose build research"
+        )
 
     tokenizer = KronosTokenizer.from_pretrained(KRONOS_TOKENIZER)
     model = Kronos.from_pretrained(KRONOS_MODEL)
     model.eval()  # ← the #415 fix; upstream never calls this
-    predictor = KronosPredictor(model, tokenizer, max_context=context)
+    model = model.to(DEVICE)
+    predictor = KronosPredictor(model, tokenizer, device=DEVICE, max_context=context)
 
     ohlcv = ["open", "high", "low", "close", "volume"]
     results: dict[pd.Timestamp, float] = {}
@@ -210,9 +221,11 @@ def chronos_forecast(
     pipeline = None
     loaded = None
     errors = []
+    if DEVICE.startswith("cuda") and not torch.cuda.is_available():
+        raise ProducerError("ATHENA_DEVICE=cuda but torch has no CUDA build")
     for mid in CHRONOS_MODEL_IDS:
         try:
-            pipeline = ChronosPipeline.from_pretrained(mid, device_map="cpu")
+            pipeline = ChronosPipeline.from_pretrained(mid, device_map=DEVICE)
             loaded = mid
             break
         except Exception as e:
