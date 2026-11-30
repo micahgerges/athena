@@ -1,6 +1,6 @@
 # Athena research sidecar — data plane + baselines + model benches.
 # Reproducible, self-hosted. CPU torch by default; GPU windows via:
-#   ATHENA_TORCH_INDEX=cu124 docker compose build research   (2.5GB, one-time)
+#   TORCH_INDEX=cu124 docker compose build research   (2.5GB, one-time)
 # co-residency with DI's llama-server is NOT possible (771MB VRAM free) —
 # time-slice instead, see research/README.md § GPU.
 FROM python:3.12-slim

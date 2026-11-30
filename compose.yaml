@@ -55,7 +55,7 @@ services:
       # cpu (default) | cuda — only with the CUDA-built image + GPU handoff
       TORCH_DEVICE: ${TORCH_DEVICE:-cpu}
     env_file:
-      - ./secrets/.env   # ATHENA_LLM_* for the reflection loop (and dashboard token)
+      - ./secrets/.env   # LLM_* for the reflection loop (and dashboard token)
     volumes:
       - ./data:/app/data
       - ./config:/app/config:ro
