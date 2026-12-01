@@ -177,6 +177,7 @@
     <thead><tr><th>config</th><th>pair</th><th>opened</th><th>closed</th><th>net</th><th>reason</th><th>equity</th></tr></thead>
     <tbody id="paperTrades"><tr><td colspan="7" class="ts">no closed trades yet</td></tr></tbody>
   </table>
+  <div class="grid" id="paperStats" style="margin-top:8px"><div class="card"><div class="v">–</div></div></div>
 
   <h2>Hunter <span class="tv" id="hunterMeta">scout → safety → mimo assess</span></h2>
   <div class="grid" id="hunterCards"><div class="card"><div class="v">–</div></div></div>
@@ -1011,6 +1012,34 @@ async function loadPaper() {
           <td class="${t.net < 0 ? 'neg' : 'pos'}">${num(t.net)}</td>
           <td class="ts">${(t.reason || '–')}</td><td>${num(t.equity_after)}</td></tr>`).join('')
       : '<tr><td colspan="7" class="ts">no closed trades yet</td></tr>';
+    // trade report: whole-history aggregates from /api/paper (trade_stats)
+    const st = p.trade_stats || {}, nTr = st.n || 0;
+    const pf = Number(st.profit_factor || 0), exp = Number(st.expectancy || 0);
+    const exitMix = Object.entries(st.exits || {})
+      .map(([k, v]) => `${k} ${v}`).join(' · ') || '–';
+    document.getElementById('paperStats').innerHTML = nTr ? `
+      <div class="card"><div class="k">win rate</div>
+        <div class="v ${st.win_rate >= 50 ? 'pos' : 'neg'}">${Number(st.win_rate).toFixed(0)}%</div>
+        <div class="s">${st.wins}W / ${st.losses}L · ${nTr} trades</div></div>
+      <div class="card"><div class="k">avg win / loss</div>
+        <div class="v" style="font-size:15px"><span class="pos">+${num(st.avg_win)}</span> / <span class="neg">${num(st.avg_loss)}</span></div>
+        <div class="s">per closed trade</div></div>
+      <div class="card"><div class="k">expectancy</div>
+        <div class="v ${exp >= 0 ? 'pos' : 'neg'}">${exp >= 0 ? '+' : ''}${num(exp)}</div>
+        <div class="s">average net per trade</div></div>
+      <div class="card"><div class="k">profit factor</div>
+        <div class="v ${pf >= 1 ? 'pos' : 'neg'}">${pf > 0 ? pf.toFixed(2) : '–'}</div>
+        <div class="s">gross wins ÷ gross losses</div></div>
+      <div class="card"><div class="k">costs paid</div>
+        <div class="v">${num(st.costs)}</div>
+        <div class="s">fees + slippage, all trades</div></div>
+      <div class="card"><div class="k">exit mix</div>
+        <div class="v" style="font-size:13px">${exitMix}</div>
+        <div class="s">why positions closed</div></div>
+      <div class="card"><div class="k">best / worst</div>
+        <div class="v" style="font-size:15px"><span class="pos">${num(st.best)}</span> / <span class="neg">${num(st.worst)}</span></div>
+        <div class="s">single-trade extremes</div></div>`
+      : '<div class="card"><div class="k">trade report</div><div class="v">–</div><div class="s">no closed trades yet</div></div>';
   } catch (e) { console.error('paper', e); }
 }
 

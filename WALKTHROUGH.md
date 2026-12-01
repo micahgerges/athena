@@ -264,6 +264,10 @@ Facts that shape the memecoin lane — worth knowing before you suggest changes:
   the memecoin lane** — scout `take` verdicts enter here through the same
   gate (§2 Stage 0b), Gecko hourly bars, dynamic exits; equity
   `data/paper.db` (positions/trades/meta). Dashboard → Paper trading section.
+- **Trade report** (dashboard, under the closed-trades table): whole-history
+  aggregates computed SQL-side — win rate, avg win/loss, expectancy per
+  trade, profit factor, costs paid, exit mix (which exit verb fired how
+  often), best/worst. The numbers behind "why is it losing".
 - **What makes it graduate to real money:** the readiness score (§5), not
   time, not vibes. Real money = M4, hard-gated.
 

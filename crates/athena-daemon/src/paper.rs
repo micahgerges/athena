@@ -17,7 +17,7 @@ use crate::bars;
 use chrono::{TimeZone, Utc};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -691,6 +691,84 @@ impl PaperStore {
         rows.map(|it| it.flatten().collect()).unwrap_or_default()
     }
 
+    /// Closed-trade aggregates for the dashboard trade report — computed
+    /// over the WHOLE trades table (recent_trades only shows the last 8,
+    /// so win-rate/expectancy must not be derived from that slice).
+    pub fn trade_stats(&self) -> serde_json::Value {
+        let agg = self.conn.query_row(
+            "SELECT COUNT(*),
+                    SUM(CASE WHEN net > 0 THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN net <= 0 THEN 1 ELSE 0 END),
+                    AVG(CASE WHEN net > 0 THEN net END),
+                    AVG(CASE WHEN net <= 0 THEN net END),
+                    SUM(CASE WHEN net > 0 THEN net ELSE 0 END),
+                    SUM(CASE WHEN net < 0 THEN net ELSE 0 END),
+                    SUM(net), SUM(costs), MAX(net), MIN(net)
+             FROM trades",
+            [],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, Option<f64>>(3)?,
+                    r.get::<_, Option<f64>>(4)?,
+                    r.get::<_, Option<f64>>(5)?,
+                    r.get::<_, Option<f64>>(6)?,
+                    r.get::<_, Option<f64>>(7)?,
+                    r.get::<_, Option<f64>>(8)?,
+                    r.get::<_, Option<f64>>(9)?,
+                    r.get::<_, Option<f64>>(10)?,
+                ))
+            },
+        );
+        let (n, wins, losses, avg_win, avg_loss, gp, gn, net, costs, best, worst) =
+            match agg {
+                Ok(t) => t,
+                Err(_) => return json!({"n": 0}),
+            };
+        // exit mix: reason carries "(…)" detail — tally the base verb
+        let mut exits: serde_json::Map<String, Value> = serde_json::Map::new();
+        if let Ok(mut stmt) = self
+            .conn
+            .prepare("SELECT reason FROM trades")
+        {
+            let rows = stmt.query_map([], |r| r.get::<_, Option<String>>(0));
+            if let Ok(rows) = rows {
+                for row in rows.flatten() {
+                    let base = row
+                        .unwrap_or_default()
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or("unknown")
+                        .to_string();
+                    if base.is_empty() {
+                        continue;
+                    }
+                    let e = exits.entry(base).or_insert(Value::from(0));
+                    *e = Value::from(e.as_u64().unwrap_or(0) + 1);
+                }
+            }
+        }
+        let gp = gp.unwrap_or(0.0);
+        let gn = gn.unwrap_or(0.0);
+        json!({
+            "n": n,
+            "wins": wins,
+            "losses": losses,
+            "win_rate": if n > 0 { wins as f64 / n as f64 * 100.0 } else { 0.0 },
+            "avg_win": avg_win.unwrap_or(0.0),
+            "avg_loss": avg_loss.unwrap_or(0.0),
+            "expectancy": if n > 0 { net.unwrap_or(0.0) / n as f64 } else { 0.0 },
+            "profit_factor": if gn.abs() > f64::EPSILON { gp / gn.abs() } else { 0.0 },
+            "net": net.unwrap_or(0.0),
+            "costs": costs.unwrap_or(0.0),
+            "best": best.unwrap_or(0.0),
+            "worst": worst.unwrap_or(0.0),
+            "exits": serde_json::Value::Object(exits),
+        })
+    }
+
     pub fn open_positions(&self) -> Vec<serde_json::Value> {
         let mut stmt = match self
             .conn
@@ -1250,6 +1328,7 @@ pub fn status_payload(data_dir: &Path, cfg_file: &PaperFile) -> serde_json::Valu
                 })).collect::<Vec<_>>(),
                 "open": open_detail,
                 "recent_trades": s.recent_trades(8),
+                "trade_stats": s.trade_stats(),
                 // newest bar across ALL configs (per-cfg cursors — the old
                 // single global cursor is legacy and no longer advances)
                 "last_bar": cfg_file
@@ -1484,6 +1563,47 @@ mod tests {
     }
 
     // ------------------------------------------------------ execution bridge
+
+    #[test]
+    fn trade_stats_aggregates_whole_history() {
+        let dir = std::env::temp_dir().join(format!(
+            "athena-stats-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let store = PaperStore::open(&dir).unwrap();
+        assert_eq!(store.trade_stats()["n"], 0, "empty table → zeroed stats");
+
+        store
+            .record_trade("a", "ETH/USD", 1.0, 100.0, 110.0, 0, 1000,
+                          10.0, 0.5, 9.5, 1009.5, "tp +8%")
+            .unwrap();
+        store
+            .record_trade("b", "BTC/USD", 1.0, 100.0, 90.0, 0, 1000,
+                          -10.0, 0.5, -10.5, 999.0, "signal_flip (-0.01)")
+            .unwrap();
+        store
+            .record_trade("c", "ETH/USD", 1.0, 100.0, 115.0, 0, 1000,
+                          15.0, 0.5, 14.5, 1013.5, "tp +8%")
+            .unwrap();
+
+        let s = store.trade_stats();
+        assert_eq!(s["n"], 3);
+        assert_eq!(s["wins"], 2);
+        assert_eq!(s["losses"], 1);
+        assert!((s["win_rate"].as_f64().unwrap() - 66.6666).abs() < 0.01);
+        assert!((s["net"].as_f64().unwrap() - 13.5).abs() < 1e-9);
+        assert!((s["expectancy"].as_f64().unwrap() - 4.5).abs() < 1e-9);
+        // profit factor = gross wins / |gross losses| = 24 / 10.5
+        assert!((s["profit_factor"].as_f64().unwrap() - 24.0 / 10.5).abs() < 1e-9);
+        assert!((s["costs"].as_f64().unwrap() - 1.5).abs() < 1e-9);
+        assert_eq!(s["exits"]["tp"], 2, "base verb tally, detail stripped");
+        assert_eq!(s["exits"]["signal_flip"], 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn universe_roundtrip_and_lifecycle() {
