@@ -3,12 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ATHENA</title>
+<title>Athena</title>
 <style>
   :root {
-    --bg: #0b0e14; --card: #131722; --line: #232a38; --txt: #d7dde8;
-    --dim: #7b8699; --gold: #e8b64c; --green: #3fb96f; --amber: #d9a441;
-    --red: #e5484d; --blue: #5b9dff;
+    /* Claude's warm palette: charcoal ground, cream text, coral accent */
+    --bg: #1a1917; --card: #262421; --line: #3a3733; --txt: #e8e6dc;
+    --dim: #9c988e; --accent: #d97757; --green: #79b47a; --amber: #d9a441;
+    --red: #d4634f; --blue: #7d9fd4;
     --side-w: 188px;   /* draggable sidebar width (persisted) */
   }
   * { box-sizing: border-box; }
@@ -21,7 +22,7 @@
   /* ---------- left sidebar ---------- */
   #sidebar {
     position: fixed; left: 0; top: 0; bottom: 0; width: var(--side-w); z-index: 20;
-    background: #0e1219; border-right: 1px solid var(--line);
+    background: #211f1c; border-right: 1px solid var(--line);
     display: flex; flex-direction: column; padding: 16px 10px;
   }
   /* drag handle on the rail's edge */
@@ -29,15 +30,21 @@
     position: fixed; left: calc(var(--side-w) - 4px); top: 0; bottom: 0;
     width: 8px; cursor: col-resize; z-index: 21;
   }
-  .side-drag:hover { background: rgba(232,182,76,.25); }
-  .side-title { font-size: 15px; letter-spacing: 4px; color: var(--gold); font-weight: 700; padding: 0 8px 16px; }
+  .side-drag:hover { background: rgba(217,119,87,.30); }
+  /* wordmark in the spirit of Claude's logo: a serif (Copernicus when
+     installed, Georgia as the universal fallback) */
+  .side-title {
+    font-family: "Copernicus", ui-serif, Georgia, "Times New Roman", serif;
+    font-size: 21px; letter-spacing: .3px; font-weight: 600;
+    color: var(--accent); padding: 0 8px 16px;
+  }
   .nav-item {
     display: block; padding: 8px 10px; margin-bottom: 2px; border-radius: 8px;
     color: var(--dim); font-size: 13px; cursor: pointer; user-select: none;
     border-left: 2px solid transparent;
   }
   .nav-item:hover { color: var(--txt); background: rgba(255,255,255,.04); }
-  .nav-item.active { color: var(--gold); background: var(--card); border-left-color: var(--gold); }
+  .nav-item.active { color: var(--accent); background: var(--card); border-left-color: var(--accent); }
   /* chat sessions, Claude-style: under everything, scrollable */
   .side-sec {
     display: flex; align-items: center; justify-content: space-between;
@@ -49,7 +56,7 @@
     border-radius: 6px; font-size: 12px; line-height: 1; padding: 2px 7px;
     cursor: pointer;
   }
-  .side-sec button:hover { color: var(--gold); border-color: var(--gold); }
+  .side-sec button:hover { color: var(--accent); border-color: var(--accent); }
   #sideChats { flex: 1 1 auto; overflow-y: auto; min-height: 0; margin-right: -4px; }
   #sideChats::-webkit-scrollbar { width: 6px; }
   #sideChats::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
@@ -59,25 +66,25 @@
     text-overflow: ellipsis; border-left: 2px solid transparent; user-select: none;
   }
   .chat-item:hover { color: var(--txt); background: rgba(255,255,255,.04); }
-  .chat-item.active { color: var(--gold); background: var(--card); border-left-color: var(--gold); }
+  .chat-item.active { color: var(--accent); background: var(--card); border-left-color: var(--accent); }
   .side-foot { margin-top: auto; color: var(--dim); font-size: 10px; padding: 8px; line-height: 1.6; }
   /* ---------- views (one visible at a time) ---------- */
   .view { display: none; }
   .view.active { display: block; }
   header {
     display: flex; align-items: center; gap: 14px; padding: 14px 20px;
-    border-bottom: 1px solid var(--line); background: #0e1219;
+    border-bottom: 1px solid var(--line); background: #211f1c;
     position: sticky; top: 0; z-index: 5;
   }
-  h1 { font-size: 16px; letter-spacing: 4px; margin: 0; color: var(--gold); font-weight: 700; }
+  h1 { font-size: 16px; letter-spacing: 4px; margin: 0; color: var(--accent); font-weight: 700; }
   .badge { font-size: 11px; color: var(--dim); border: 1px solid var(--line); padding: 2px 8px; border-radius: 999px; }
   .pill {
     margin-left: auto; font-weight: 700; font-size: 13px; letter-spacing: 1px;
     padding: 5px 14px; border-radius: 999px; border: 1px solid transparent;
   }
-  .pill.armed  { background: rgba(63,185,111,.12); color: var(--green); border-color: rgba(63,185,111,.4); }
+  .pill.armed  { background: rgba(121,180,122,.12); color: var(--green); border-color: rgba(121,180,122,.4); }
   .pill.paused { background: rgba(217,164,65,.12);  color: var(--amber); border-color: rgba(217,164,65,.4); }
-  .pill.killed { background: rgba(229,72,77,.15);  color: var(--red);   border-color: rgba(229,72,77,.5); animation: blink 1.2s infinite; }
+  .pill.killed { background: rgba(212,99,79,.15);  color: var(--red);   border-color: rgba(212,99,79,.5); animation: blink 1.2s infinite; }
   @keyframes blink { 50% { opacity: .55; } }
   main { padding: 18px 20px 40px; max-width: 1100px; margin: 0 auto; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
@@ -89,18 +96,18 @@
   h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 2px; color: var(--dim); margin: 22px 0 8px; }
   .limits { display: flex; flex-wrap: wrap; gap: 8px; }
   .chip { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; color: var(--txt); }
-  .chip b { color: var(--gold); font-weight: 650; }
+  .chip b { color: var(--accent); font-weight: 650; }
   .controls { display: flex; flex-wrap: wrap; gap: 10px; }
   button {
-    background: #1a2130; color: var(--txt); border: 1px solid var(--line);
+    background: #2b2926; color: var(--txt); border: 1px solid var(--line);
     border-radius: 8px; padding: 9px 16px; font-size: 13px; font-weight: 600; cursor: pointer;
   }
   button:hover { border-color: var(--blue); }
-  button.danger { background: rgba(229,72,77,.12); border-color: rgba(229,72,77,.45); color: #ff8f93; }
-  button.warn   { background: rgba(217,164,65,.10); border-color: rgba(217,164,65,.4);  color: #f0c675; }
+  button.danger { background: rgba(212,99,79,.12); border-color: rgba(212,99,79,.45); color: #eba39b; }
+  button.warn   { background: rgba(217,164,65,.10); border-color: rgba(217,164,65,.4);  color: #e0977f; }
   table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
   th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); font-size: 12px; vertical-align: top; }
-  th { color: var(--dim); text-transform: uppercase; font-size: 10px; letter-spacing: 1px; background: #0f1420; }
+  th { color: var(--dim); text-transform: uppercase; font-size: 10px; letter-spacing: 1px; background: #1f1e1b; }
   tr:last-child td { border-bottom: 0; }
   td.kind { color: var(--blue); font-weight: 600; white-space: nowrap; }
   td.ts { color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -108,30 +115,30 @@
   td.pp { color: var(--dim); max-width: 420px; }
   .st { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px;
         border: 1px solid var(--line); color: var(--dim); white-space: nowrap; }
-  .st.leader { color: var(--green); border-color: rgba(63,185,111,.5); }
-  .st.active { color: var(--blue); border-color: rgba(91,157,255,.45); }
+  .st.leader { color: var(--green); border-color: rgba(121,180,122,.5); }
+  .st.active { color: var(--blue); border-color: rgba(125,159,212,.45); }
   .st.candidate { color: var(--amber); border-color: rgba(217,164,65,.45); }
   .chat { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
           max-height: 360px; overflow-y: auto; padding: 10px 12px;
           display: flex; flex-direction: column; gap: 8px; }
   .cmsg { padding: 8px 11px; border-radius: 9px; white-space: pre-wrap;
           word-break: break-word; max-width: 92%; font-size: 13px; line-height: 1.5; }
-  .cmsg.user { background: #1a2130; border: 1px solid #273043; align-self: flex-end; }
-  .cmsg.assistant { background: #0f1420; border: 1px solid var(--line); align-self: flex-start; }
+  .cmsg.user { background: #2b2926; border: 1px solid #33302c; align-self: flex-end; }
+  .cmsg.assistant { background: #1f1e1b; border: 1px solid var(--line); align-self: flex-start; }
   .cmsg.sys { color: var(--dim); font-size: 12px; align-self: center; }
-  .cmsg.err { color: #ff8f93; background: rgba(229,72,77,.08);
-              border: 1px solid rgba(229,72,77,.35); }
-  #chatIn { flex: 1; background: #0f1420; border: 1px solid var(--line);
+  .cmsg.err { color: #eba39b; background: rgba(212,99,79,.08);
+              border: 1px solid rgba(212,99,79,.35); }
+  #chatIn { flex: 1; background: #1f1e1b; border: 1px solid var(--line);
             border-radius: 8px; color: var(--txt); padding: 9px 12px;
             font-size: 13px; min-width: 200px; }
   #chatIn:focus { outline: none; border-color: var(--blue); }
-  #chatSel { background: #0f1420; border: 1px solid var(--line); color: var(--txt);
+  #chatSel { background: #1f1e1b; border: 1px solid var(--line); color: var(--txt);
              border-radius: 8px; padding: 7px 10px; font-size: 12px; max-width: 320px; }
   .foot { color: var(--dim); font-size: 11px; margin-top: 24px; }
   .locknote { color: var(--amber); font-size: 12px; }
-  .chip.active { border-color: var(--gold); color: var(--gold); }
+  .chip.active { border-color: var(--accent); color: var(--accent); }
   .chip.click { cursor: pointer; }
-  .chip.click:hover { border-color: var(--gold); }
+  .chip.click:hover { border-color: var(--accent); }
   #chartBox { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 6px; position: relative; }
   #chart { width: 100%; height: 400px; }
   #chartNote { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--dim); font-size: 13px; pointer-events: none; }
@@ -139,10 +146,10 @@
      exposes no drawing API — verified: no createShape in any embed
      bundle — so OUR overlay carries the position) */
   #tvPos { position: absolute; top: 10px; left: 10px; z-index: 5; display: none;
-    background: rgba(19,23,34,.92); border: 1px solid var(--line); border-radius: 8px;
+    background: rgba(38,36,33,.94); border: 1px solid var(--line); border-radius: 8px;
     padding: 8px 10px; font-size: 12px; color: var(--txt); pointer-events: none;
     line-height: 1.55; min-width: 170px; }
-  #tvPos .t { color: var(--gold); font-weight: 650; margin-bottom: 2px; }
+  #tvPos .t { color: var(--accent); font-weight: 650; margin-bottom: 2px; }
   #tvPos .r { display: flex; justify-content: space-between; gap: 14px; }
   #tvPos .r span:first-child { color: var(--dim); }
   .tv { color: var(--dim); font-size: 11px; }
@@ -152,7 +159,7 @@
 <body>
 <nav id="sidebar">
   <div class="side-drag" id="sideDrag" title="drag to resize"></div>
-  <div class="side-title">ATHENA</div>
+  <div class="side-title">Athena</div>
   <a class="nav-item" data-view="overview">Overview</a>
   <a class="nav-item" data-view="chart">Chart</a>
   <a class="nav-item" data-view="trading">Trading</a>
@@ -215,7 +222,7 @@
   <div id="chartBox">
     <div id="chart"></div>
     <div id="tvBox" style="display:none; width:100%; height:400px;"></div>
-    <div id="toolsBox" style="display:none; width:100%; height:400px; background:#131722;"></div>
+    <div id="toolsBox" style="display:none; width:100%; height:400px; background:#262421;"></div>
     <div id="tvPos"></div>
     <div id="chartNote"></div>
   </div>
@@ -319,17 +326,17 @@ function labelFor(p) { return pairLabels[p] || p; }
 function initChart() {
   if (chart || !window.LightweightCharts) return;
   chart = LightweightCharts.createChart(document.getElementById('chart'), {
-    layout: { background: { color: '#131722' }, textColor: '#7b8699', attributionLogo: false },
-    grid: { vertLines: { color: '#1b2230' }, horzLines: { color: '#1b2230' } },
-    rightPriceScale: { borderColor: '#232a38' },
-    timeScale: { borderColor: '#232a38', timeVisible: true, secondsVisible: false },
+    layout: { background: { color: '#262421' }, textColor: '#9c988e', attributionLogo: false },
+    grid: { vertLines: { color: '#312e2b' }, horzLines: { color: '#312e2b' } },
+    rightPriceScale: { borderColor: '#3a3733' },
+    timeScale: { borderColor: '#3a3733', timeVisible: true, secondsVisible: false },
     crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
     autoSize: true,
   });
   candleSeries = chart.addCandlestickSeries({
-    upColor: '#3fb96f', downColor: '#e5484d',
-    borderUpColor: '#3fb96f', borderDownColor: '#e5484d',
-    wickUpColor: '#3fb96f', wickDownColor: '#e5484d',
+    upColor: '#79b47a', downColor: '#d4634f',
+    borderUpColor: '#79b47a', borderDownColor: '#d4634f',
+    wickUpColor: '#79b47a', wickDownColor: '#d4634f',
   });
   volSeries = chart.addHistogramSeries({
     priceFormat: { type: 'volume' }, priceScaleId: '',
@@ -422,7 +429,7 @@ function renderTvPosition() {
     `<div class="r"><span>entry</span><span>${Number(pos.entry_px)}</span></div>` +
     `<div class="r"><span>now</span><span>${pos.now_px != null ? Number(pos.now_px) : '–'}</span></div>` +
     `<div class="r"><span>size</span><span>${Number(pos.qty).toLocaleString(undefined, { maximumFractionDigits: 4 })} · $${Number(pos.notional).toFixed(2)}</span></div>` +
-    `<div class="r"><span>unreal</span><span style="color:${unreal < 0 ? '#e5484d' : '#3fb96f'}">` +
+    `<div class="r"><span>unreal</span><span style="color:${unreal < 0 ? '#d4634f' : '#79b47a'}">` +
     `${unreal >= 0 ? '+' : ''}${unreal.toFixed(2)}$${pct != null ? ` (${Number(pct) >= 0 ? '+' : ''}${Number(pct).toFixed(2)}%)` : ''}</span></div>`;
   el.style.display = 'block';
 }
@@ -472,8 +479,8 @@ function refreshTvPositionLine() {
     if (typeof line.setText === 'function') {
       line.setText(`${pos.label || pos.cfg_id} · OPEN $${Number(pos.notional).toFixed(0)}`);
     }
-    if (typeof line.setLineColor === 'function') line.setLineColor('#5b9dff');
-    if (typeof line.setBodyTextColor === 'function') line.setBodyTextColor('#5b9dff');
+    if (typeof line.setLineColor === 'function') line.setLineColor('#7d9fd4');
+    if (typeof line.setBodyTextColor === 'function') line.setBodyTextColor('#7d9fd4');
     tvPosLine = line;
   } catch (e) {
     console.error('position line', e);
@@ -501,7 +508,7 @@ function bootTvLibrary(pair) {
       autosize: true,
       allow_symbol_change: false,
       save_image: false,
-      toolbar_bg: '#131722',
+      toolbar_bg: '#262421',
       enable_publishing: false,
       withdateranges: true,
       hide_top_toolbar: false,
@@ -516,7 +523,7 @@ function bootTvLibrary(pair) {
     console.error('tv library boot', e);
     tvLib = null;
     tvLibActive = false;
-    box.innerHTML = `<div style="display:flex;height:100%;align-items:center;justify-content:center;color:#7b8699;font-size:13px;text-align:center;padding:20px">
+    box.innerHTML = `<div style="display:flex;height:100%;align-items:center;justify-content:center;color:#9c988e;font-size:13px;text-align:center;padding:20px">
       Advanced Charts failed to start (${e.message || e}) — use the self-hosted chart.</div>`;
   }
 }
@@ -547,15 +554,15 @@ async function bootTools(pair) {
       kc = klinecharts.init('toolsBox');
       try {
         kc.setStyles({
-          grid: { horizontal: { color: '#1b2230' }, vertical: { color: '#1b2230' } },
+          grid: { horizontal: { color: '#312e2b' }, vertical: { color: '#312e2b' } },
           candle: { bar: {
-            upColor: '#3fb96f', downColor: '#e5484d', noChangeColor: '#888888',
-            upBorderColor: '#3fb96f', downBorderColor: '#e5484d',
-            upWickColor: '#3fb96f', downWickColor: '#e5484d',
+            upColor: '#79b47a', downColor: '#d4634f', noChangeColor: '#8f8a80',
+            upBorderColor: '#79b47a', downBorderColor: '#d4634f',
+            upWickColor: '#79b47a', downWickColor: '#d4634f',
           } },
-          xAxis: { tickText: { color: '#7b8699' } },
-          yAxis: { tickText: { color: '#7b8699' } },
-          separator: { color: '#232a38' },
+          xAxis: { tickText: { color: '#9c988e' } },
+          yAxis: { tickText: { color: '#9c988e' } },
+          separator: { color: '#3a3733' },
         });
       } catch (e) { console.error('kline styles', e); }
       // v10 DataLoader: the library PULLS from our /api/bars and we push
@@ -610,7 +617,7 @@ async function bootTools(pair) {
       });
     } catch (e) {
       document.getElementById('toolsBox').innerHTML =
-        `<div style="display:flex;height:100%;align-items:center;justify-content:center;color:#7b8699;font-size:13px">
+        `<div style="display:flex;height:100%;align-items:center;justify-content:center;color:#9c988e;font-size:13px">
           tools engine failed to start (${e.message || e})</div>`;
       return;
     }
@@ -642,7 +649,7 @@ function drawToolsEntry() {
         { timestamp: kcBars[0].timestamp, value: Number(pos.entry_px) },
         { timestamp: kcBars[kcBars.length - 1].timestamp, value: Number(pos.entry_px) },
       ],
-      styles: { line: { color: '#5b9dff' } },
+      styles: { line: { color: '#7d9fd4' } },
     });
   } catch (e) { console.error('entry line', e); }
 }
@@ -732,8 +739,8 @@ async function applyMode() {
   tvBox.innerHTML = '';
   const sym = tvSymbols[curPair];
   if (!sym) {
-    tvBox.innerHTML = `<div style="display:flex;height:100%;align-items:center;justify-content:center;color:#7b8699;font-size:13px;text-align:center;padding:20px;line-height:1.7">
-      <div>TradingView has no public-widget symbol for <b style="color:#d6b45c">${labelFor(curPair || '?')}</b> — it is an on-chain mint.<br>
+    tvBox.innerHTML = `<div style="display:flex;height:100%;align-items:center;justify-content:center;color:#9c988e;font-size:13px;text-align:center;padding:20px;line-height:1.7">
+      <div>TradingView has no public-widget symbol for <b style="color:#e0977f">${labelFor(curPair || '?')}</b> — it is an on-chain mint.<br>
       The <b>Advanced Charts runtime</b> (custom datafeed: mints chartable, full tools, position lines)
       lands once the owner's access request is approved — see <code>vendor/charting_library/README.md</code>.<br>
       Meanwhile the self-hosted chart shows its Gecko candles.</div></div>`;
@@ -767,7 +774,7 @@ async function applyMode() {
     });
     renderTvPosition();
   }).catch(err => {
-    tvBox.innerHTML = `<div style="display:flex;height:100%;align-items:center;justify-content:center;color:#7b8699;font-size:13px;text-align:center;padding:20px;line-height:1.7">
+    tvBox.innerHTML = `<div style="display:flex;height:100%;align-items:center;justify-content:center;color:#9c988e;font-size:13px;text-align:center;padding:20px;line-height:1.7">
       TradingView failed to load (${err.message}).<br>
       The self-hosted chart keeps working — switch the toggle back.</div>`;
   });
@@ -802,7 +809,7 @@ function renderMarkers() {
     if (o.entry_px) {
       priceLines.push(candleSeries.createPriceLine({
         price: Number(o.entry_px),
-        color: '#5b9dff',
+        color: '#7d9fd4',
         lineStyle: LightweightCharts.LineStyle.Dashed,
         title: `${o.label || o.cfg_id} entry`,
       }));
@@ -810,7 +817,7 @@ function renderMarkers() {
   });
   Object.entries(openByTime).forEach(([t, notional]) => {
     markers.push({
-      time: Number(t), position: 'belowBar', color: '#5b9dff',
+      time: Number(t), position: 'belowBar', color: '#7d9fd4',
       shape: 'arrowUp', text: `OPEN $${Math.round(notional)}`,
     });
   });
@@ -818,10 +825,10 @@ function renderMarkers() {
   (paperCache.recent_trades || []).filter(tr => tr.pair === curPair).forEach(tr => {
     const et = Math.floor(new Date(tr.opened).getTime() / 1000);
     const xt = Math.floor(new Date(tr.closed).getTime() / 1000);
-    markers.push({ time: et, position: 'belowBar', color: '#3fb96f', shape: 'arrowUp', text: 'in' });
+    markers.push({ time: et, position: 'belowBar', color: '#79b47a', shape: 'arrowUp', text: 'in' });
     markers.push({
       time: xt, position: 'aboveBar',
-      color: tr.net >= 0 ? '#3fb96f' : '#e5484d',
+      color: tr.net >= 0 ? '#79b47a' : '#d4634f',
       shape: 'arrowDown',
       text: `out ${tr.net >= 0 ? '+' : ''}${Number(tr.net).toFixed(2)}`,
     });
@@ -850,7 +857,7 @@ async function loadBars() {
     })));
     volSeries.setData(rows.map(r => ({
       time: r.time, value: r.volume,
-      color: r.close >= r.open ? 'rgba(63,185,111,.4)' : 'rgba(229,72,77,.4)',
+      color: r.close >= r.open ? 'rgba(121,180,122,.4)' : 'rgba(212,99,79,.4)',
     })));
     const src = curPair.includes('/') ? 'Kraken public OHLC' : 'GeckoTerminal hourly';
     document.getElementById('chartMeta').textContent =
@@ -1100,6 +1107,11 @@ async function loadPaper() {
     renderTvPosition();
     refreshTvPositionLine();
     drawToolsEntry();
+    // tab title = today's win/loss (owner: "how much money was won or
+    // lost today, then - Athena") — day anchor lives in paper meta
+    const dc = Number(p.day_change || 0);
+    document.title = (dc > 0.004 ? '+' : dc < -0.004 ? '-' : '')
+      + '$' + Math.abs(dc).toFixed(2) + ' - Athena';
     document.getElementById('paperMeta').textContent = p.enabled
       ? `live feed · simulated fills · last bar ${p.last_bar ? p.last_bar.slice(5, 16) : '—'}`
       : 'disabled in config/paper.yaml';

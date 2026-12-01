@@ -1313,6 +1313,20 @@ pub fn status_payload(data_dir: &Path, cfg_file: &PaperFile) -> serde_json::Valu
                 }
                 open_detail.push(row);
             }
+            // today's account change (UTC): snapshot the marked equity on
+            // the first status call of each day — the tab title shows
+            // won/lost today (owner request), open moves included
+            let today = Utc::now().date_naive().to_string();
+            let marked = equity + unrealized;
+            if s.meta_get("day_key").as_deref() != Some(today.as_str()) {
+                let _ = s.meta_set("day_key", &today);
+                let _ = s.meta_set("day_anchor", &format!("{marked:.8}"));
+            }
+            let day_change = s
+                .meta_get("day_anchor")
+                .and_then(|v| v.parse::<f64>().ok())
+                .map(|a| marked - a)
+                .unwrap_or(0.0);
             serde_json::json!({
                 "enabled": cfg_file.enabled,
                 "equity": equity,
@@ -1329,6 +1343,7 @@ pub fn status_payload(data_dir: &Path, cfg_file: &PaperFile) -> serde_json::Valu
                 "open": open_detail,
                 "recent_trades": s.recent_trades(8),
                 "trade_stats": s.trade_stats(),
+                "day_change": round2(day_change),
                 // newest bar across ALL configs (per-cfg cursors — the old
                 // single global cursor is legacy and no longer advances)
                 "last_bar": cfg_file
