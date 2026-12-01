@@ -14,7 +14,26 @@
   body {
     margin: 0; background: var(--bg); color: var(--txt);
     font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    padding-left: 188px;   /* left nav rail (Claude-style) */
   }
+  /* ---------- left sidebar ---------- */
+  #sidebar {
+    position: fixed; left: 0; top: 0; bottom: 0; width: 188px; z-index: 20;
+    background: #0e1219; border-right: 1px solid var(--line);
+    display: flex; flex-direction: column; padding: 16px 10px;
+  }
+  .side-title { font-size: 15px; letter-spacing: 4px; color: var(--gold); font-weight: 700; padding: 0 8px 16px; }
+  .nav-item {
+    display: block; padding: 8px 10px; margin-bottom: 2px; border-radius: 8px;
+    color: var(--dim); font-size: 13px; cursor: pointer; user-select: none;
+    border-left: 2px solid transparent;
+  }
+  .nav-item:hover { color: var(--txt); background: rgba(255,255,255,.04); }
+  .nav-item.active { color: var(--gold); background: var(--card); border-left-color: var(--gold); }
+  .side-foot { margin-top: auto; color: var(--dim); font-size: 10px; padding: 8px; line-height: 1.6; }
+  /* ---------- views (one visible at a time) ---------- */
+  .view { display: none; }
+  .view.active { display: block; }
   header {
     display: flex; align-items: center; gap: 14px; padding: 14px 20px;
     border-bottom: 1px solid var(--line); background: #0e1219;
@@ -101,13 +120,23 @@
 </style>
 </head>
 <body>
+<nav id="sidebar">
+  <div class="side-title">ATHENA</div>
+  <a class="nav-item" data-view="overview">Overview</a>
+  <a class="nav-item" data-view="chart">Chart</a>
+  <a class="nav-item" data-view="trading">Trading</a>
+  <a class="nav-item" data-view="chat">Ask Athena</a>
+  <a class="nav-item" data-view="intel">Intel</a>
+  <a class="nav-item" data-view="activity">Activity</a>
+  <div class="side-foot">models propose<br>code decides<br>the LLM never executes</div>
+</nav>
 <header>
-  <h1>ATHENA</h1>
   <span class="badge">M0.5 · paper mode</span>
   <span class="badge" id="notifyBadge">notify: …</span>
   <span class="pill armed" id="pill">…</span>
 </header>
 <main>
+  <section class="view" id="view-overview">
   <div class="grid" id="cards">
     <div class="card"><div class="k">HWM equity</div><div class="v" id="hwm">–</div><div class="s">state.json until M3 reconcile</div></div>
     <div class="card"><div class="k">Daily PnL</div><div class="v" id="pnl">–</div><div class="s" id="pnlSub">UTC day</div></div>
@@ -117,6 +146,20 @@
     <div class="card"><div class="k">Journal events</div><div class="v" id="events">–</div><div class="s">append-only</div></div>
   </div>
 
+  <h2>Risk envelope <span class="locknote" id="lockNote"></span></h2>
+  <div class="limits" id="limits"></div>
+
+  <h2>Model roster <span class="tv" id="rosterMeta"></span></h2>
+  <table>
+    <thead><tr>
+      <th>model</th><th>role</th><th>what it does</th><th>state</th>
+      <th>trials</th><th>best DSR</th><th>latest signal</th>
+    </tr></thead>
+    <tbody id="roster"><tr><td colspan="7" class="ts">loading…</td></tr></tbody>
+  </table>
+  </section>
+
+  <section class="view" id="view-chart">
   <h2>Market chart <span class="tv" id="chartMeta"></span></h2>
   <div class="limits" id="pairBtns" style="margin-bottom:8px"></div>
   <div class="limits" id="toolsBar" style="display:none;margin-bottom:8px">
@@ -141,19 +184,9 @@
     <div id="tvPos"></div>
     <div id="chartNote"></div>
   </div>
+  </section>
 
-  <h2>Risk envelope <span class="locknote" id="lockNote"></span></h2>
-  <div class="limits" id="limits"></div>
-
-  <h2>Model roster <span class="tv" id="rosterMeta"></span></h2>
-  <table>
-    <thead><tr>
-      <th>model</th><th>role</th><th>what it does</th><th>state</th>
-      <th>trials</th><th>best DSR</th><th>latest signal</th>
-    </tr></thead>
-    <tbody id="roster"><tr><td colspan="7" class="ts">loading…</td></tr></tbody>
-  </table>
-
+  <section class="view" id="view-chat">
   <h2>Ask Athena <span class="tv" id="chatMeta">read-only · grounded in the journal · mimo</span></h2>
   <div class="chat" id="chatMsgs"><div class="cmsg sys">Connecting…</div></div>
   <div class="controls" style="margin-top:8px">
@@ -166,7 +199,9 @@
            onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChat();}">
     <button id="chatBtn" onclick="sendChat()">Send</button>
   </div>
+  </section>
 
+  <section class="view" id="view-trading">
   <h2>Paper trading <span class="tv" id="paperMeta">live feed · simulated fills</span></h2>
   <div class="grid" id="paperCards"><div class="card"><div class="v">–</div></div></div>
   <table style="margin-top:8px">
@@ -185,7 +220,9 @@
     <thead><tr><th>age</th><th>coin</th><th>verdict</th><th>conviction</th><th>size×</th><th>why</th></tr></thead>
     <tbody id="hunterRows"><tr><td colspan="6" class="ts">loading…</td></tr></tbody>
   </table>
+  </section>
 
+  <section class="view" id="view-intel">
   <h2>Copy pipeline <span class="tv" id="copyMeta">keyless · trust prior</span></h2>
   <div class="grid" id="copyCards"><div class="card"><div class="v">–</div></div></div>
   <table style="margin-top:8px">
@@ -193,7 +230,9 @@
     <tbody id="copyTop"><tr><td colspan="6" class="ts">loading…</td></tr></tbody>
   </table>
   <pre id="copyMirror" style="background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:12px;overflow-x:auto;margin-top:8px;white-space:pre-wrap"></pre>
+  </section>
 
+  <section class="view" id="view-activity">
   <h2>Controls</h2>
   <div class="controls">
     <button class="warn" onclick="act('pause')">Pause</button>
@@ -208,6 +247,7 @@
     <thead><tr><th>time (UTC)</th><th>kind</th><th>correlation</th><th>payload</th></tr></thead>
     <tbody id="feed"><tr><td colspan="4" class="ts">loading…</td></tr></tbody>
   </table>
+  </section>
 
   <div class="foot">
     models propose · code decides · the LLM never executes — <span id="clock"></span><br>
@@ -1153,6 +1193,25 @@ async function act(name) {
   } catch (e) { alert(String(e.message || e)); }
   refresh();
 }
+
+// ---------- left-nav view switching (Claude-style rail) ----------
+function showView(v) {
+  const valid = ['overview', 'chart', 'trading', 'chat', 'intel', 'activity'];
+  if (!valid.includes(v)) v = 'overview';
+  localStorage.setItem('athena_view', v);
+  document.querySelectorAll('.view').forEach(s =>
+    s.classList.toggle('active', s.id === 'view-' + v));
+  document.querySelectorAll('.nav-item').forEach(n =>
+    n.classList.toggle('active', n.dataset.view === v));
+  if (v === 'chart') {
+    // engines were possibly booted into a hidden box — force a re-fit
+    try { if (kc) kc.resize(); } catch (e) {}
+  }
+}
+document.querySelectorAll('.nav-item').forEach(n => {
+  n.addEventListener('click', () => showView(n.dataset.view));
+});
+showView(localStorage.getItem('athena_view') || 'overview');
 
 initChart();
 refresh();
