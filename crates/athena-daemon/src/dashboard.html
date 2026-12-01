@@ -76,6 +76,44 @@
   .chat-item:hover { color: var(--txt); background: var(--hover); }
   .chat-item.active { color: var(--txt); background: var(--hover); }
   .side-foot { margin-top: auto; color: var(--dim); font-size: 10px; padding: 8px; line-height: 1.6; }
+  /* ---------- bottom account row (Claude's "name · plan" pattern) ---------- */
+  .side-account {
+    position: relative; display: flex; align-items: center; gap: 4px;
+    margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--line);
+  }
+  .acct-btn {
+    display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0;
+    background: none; border: none; color: var(--txt); font-size: 13px;
+    font-family: inherit; padding: 6px 6px; border-radius: 8px; cursor: pointer;
+  }
+  .acct-btn:hover { background: var(--hover); }
+  .avatar {
+    width: 22px; height: 22px; border-radius: 50%; flex: none;
+    background: var(--green); color: #141413; font-size: 12px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .acct-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .acct-name .dim { color: var(--dim); }
+  .chev { margin-left: auto; color: var(--dim); font-size: 11px; flex: none; }
+  .gh-link {
+    display: flex; padding: 6px; border-radius: 8px;
+    color: var(--dim); flex: none;
+  }
+  .gh-link:hover { color: var(--txt); background: var(--hover); }
+  .gh-link svg { display: block; }
+  .acct-menu {
+    position: absolute; bottom: calc(100% + 8px); left: 0; min-width: 215px;
+    background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+    padding: 5px; box-shadow: 0 12px 32px rgba(0,0,0,.5); z-index: 40;
+  }
+  .menu-label { padding: 6px 9px 2px; font-size: 11px; color: var(--dim); }
+  .menu-item {
+    padding: 7px 9px; border-radius: 7px; font-size: 13px; color: var(--txt);
+    cursor: pointer; user-select: none;
+  }
+  .menu-item:hover { background: var(--hover); }
+  .menu-item.on::after { content: "●"; float: right; color: var(--green); font-size: 9px; padding-top: 3px; }
+  .menu-sep { height: 1px; background: var(--line); margin: 5px 4px; }
   /* ---------- views (one visible at a time) ---------- */
   .view { display: none; }
   .view.active { display: block; }
@@ -178,6 +216,30 @@
   </div>
   <div id="sideChats"><div class="chat-item" style="pointer-events:none;opacity:.6">loading…</div></div>
   <div class="side-foot">models propose<br>code decides<br>the LLM never executes</div>
+  <div class="side-account">
+    <button class="acct-btn" id="acctBtn" title="Settings">
+      <span class="avatar">A</span>
+      <span class="acct-name">Athena <span class="dim">· paper</span></span>
+      <span class="chev">⌄</span>
+    </button>
+    <a class="gh-link" href="https://github.com/micahgerges/athena" target="_blank"
+       rel="noopener" title="GitHub repository">
+      <svg viewBox="0 0 16 16" width="17" height="17" fill="currentColor" aria-hidden="true">
+        <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/>
+      </svg>
+    </a>
+    <div class="acct-menu" id="acctMenu" style="display:none">
+      <div class="menu-label">Settings</div>
+      <div class="menu-item" id="miToken">Dashboard token…</div>
+      <div class="menu-label">Chart engine</div>
+      <div class="menu-item" data-engine="self">Self-hosted</div>
+      <div class="menu-item" data-engine="tools">Pro tools</div>
+      <div class="menu-item" data-engine="tv">TradingView</div>
+      <div class="menu-sep"></div>
+      <div class="menu-item" id="miWidth">Reset sidebar width</div>
+      <div class="menu-item" id="miRepo">GitHub repository</div>
+    </div>
+  </div>
 </nav>
 <header>
   <span class="badge">M0.5 · paper mode</span>
@@ -1321,6 +1383,60 @@ showView(localStorage.getItem('athena_view') || 'overview');
       .getPropertyValue('--side-w'), 10) || 188;
     localStorage.setItem('athena_side_w', String(w));
     try { if (kc) kc.resize(); } catch (err) {}
+  });
+})();
+
+// ---------- bottom account row: settings menu (Claude's account pattern) ----------
+function syncEngineMenu() {
+  document.querySelectorAll('.menu-item[data-engine]').forEach(el =>
+    el.classList.toggle('on', el.dataset.engine === chartMode));
+}
+(function initAccountMenu() {
+  const btn = document.getElementById('acctBtn');
+  const menu = document.getElementById('acctMenu');
+  if (!btn || !menu) return;
+  btn.addEventListener('click', e => {
+    e.stopPropagation();
+    const open = menu.style.display !== 'none';
+    menu.style.display = open ? 'none' : 'block';
+    if (!open) syncEngineMenu();
+  });
+  // click anywhere else (or any item) closes it
+  document.addEventListener('click', () => { menu.style.display = 'none'; });
+  menu.addEventListener('click', e => e.stopPropagation());
+
+  document.querySelectorAll('.menu-item[data-engine]').forEach(el =>
+    el.addEventListener('click', () => {
+      setMode(el.dataset.engine);
+      syncEngineMenu();
+      menu.style.display = 'none';
+    }));
+
+  document.getElementById('miToken').addEventListener('click', () => {
+    const t = prompt('Dashboard token (leave blank to clear):',
+      localStorage.getItem('athena_token') || '');
+    if (t === null) return;
+    if (t.trim()) {
+      localStorage.setItem('athena_token', t.trim());
+      TOKEN = t.trim();
+    } else {
+      localStorage.removeItem('athena_token');
+      TOKEN = '';
+    }
+    refresh();
+    menu.style.display = 'none';
+  });
+
+  document.getElementById('miWidth').addEventListener('click', () => {
+    localStorage.removeItem('athena_side_w');
+    document.documentElement.style.setProperty('--side-w', '188px');
+    try { if (kc) kc.resize(); } catch (e) {}
+    menu.style.display = 'none';
+  });
+
+  document.getElementById('miRepo').addEventListener('click', () => {
+    window.open('https://github.com/micahgerges/athena', '_blank', 'noopener');
+    menu.style.display = 'none';
   });
 })();
 
