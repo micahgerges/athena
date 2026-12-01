@@ -502,6 +502,41 @@ def cmd_selftest(args) -> int:
           "take: n=1" in oc.format_summary(summ, 2),
           oc.format_summary(summ, 2))
 
+    # 21) trade-volume knobs: posture, candidate-state read, priority tiers
+    sys_sel = agent_mod.assess_system("selective")
+    sys_bal = agent_mod.assess_system("balanced")
+    check("posture swaps stance, keeps fences",
+          "genuinely compelling" in sys_sel and "default for a CLEAN" in sys_bal
+          and sys_sel is not sys_bal
+          and all(x in sys_bal for x in ("gate's absolute cap always wins",
+                                         "JSON ONLY", "data_gaps",
+                                         "followed_open_by")),
+          "posture build broken")
+    check("posture unknown falls back safe",
+          agent_mod.assess_system("yolo") == sys_sel)
+
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td) / "c.jsonl"
+        p.write_text("\n".join([
+            _json.dumps({"mint": "W", "status": "assessed_watch",
+                         "ts_unix": 100, "assessment": {"conviction": 61}}),
+            _json.dumps({"mint": "W", "status": "assessed_take",  # newer wins
+                         "ts_unix": 200, "assessment": {"conviction": 70}}),
+            _json.dumps({"mint": "F", "status": "safety_fail", "ts_unix": 150}),
+        ]) + "\n")
+        latest, fails = agent_mod._read_candidate_state(p)
+        check("candidate state latest + fails",
+              latest["W"]["status"] == "assessed_take" and fails == {"F": 150.0},
+              f"{latest.get('W', {}).get('status')} {fails}")
+    check("tier: watch promotes first",
+          agent_mod._tier({"status": "assessed_watch",
+                           "assessment": {"conviction": 80}}) == (0, -80.0)
+          and agent_mod._tier(None)[0] == 1
+          and agent_mod._tier({"status": "assessed_reject",
+                               "assessment": {}})[0] == 2,
+          str(agent_mod._tier({"status": "assessed_watch",
+                               "assessment": {"conviction": 80}})))
+
     if failures:
         print(f"selftest: {len(failures)} FAILED ({failures})")
         return 1

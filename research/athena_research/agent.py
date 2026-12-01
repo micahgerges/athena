@@ -35,19 +35,46 @@ DEFAULT_CFG = {
     "max_scout": 10,        # tokens taken through safety per pass
     "max_assess": 3,        # LLM calls per pass (cost + rate control)
     "assess_cooldown_mins": 360,   # don't re-assess the same mint sooner
+    "assess_posture": "selective",  # owner risk appetite: selective | balanced
+    "safety_fail_cooldown_mins": 360,  # don't re-veto the same mint this long
     "trend_url": "https://api.geckoterminal.com/api/v2/networks/{net}/trending_pools?include=base_token,quote_token",
+    # early side: brand-new pools — trending skews late (coins that already
+    # ran); this is where "we only judge already-pumped coins" gets fixed.
+    # Empty string disables the source.
+    "new_pools_url": "https://api.geckoterminal.com/api/v2/networks/{net}/new_pools?include=base_token,quote_token",
 }
 
-ASSESS_SYSTEM = (
+INTRO = (
     "You are Athena's memecoin trade assessor. You receive a dossier for a "
     "Solana memecoin that ALREADY passed the mechanical safety checklist "
     "(liquidity, volume, age, holder concentration, mint/freeze authority, "
     "social presence). Decide whether Athena should take a paper position.\n\n"
-    "Be skeptical: most trending coins are noise or already pumped. REJECT "
-    "unless the dossier shows genuine edge (sustainable volume relative to "
-    "liquidity, healthy buyer/seller distribution, sensible age and momentum "
-    "structure, real social presence). WATCH when plausible but unproven. "
-    "TAKE only when genuinely compelling.\n\n"
+)
+
+# Owner risk-appetite knob (config/agent.yaml → assess_posture). The gate's
+# absolute cap is untouched by ANY posture — posture only moves the bar for
+# how often the judge says yes.
+POSTURES = {
+    "selective": (
+        "Be skeptical: most trending coins are noise or already pumped. "
+        "REJECT unless the dossier shows genuine edge (sustainable volume "
+        "relative to liquidity, healthy buyer/seller distribution, sensible "
+        "age and momentum structure, real social presence). WATCH when "
+        "plausible but unproven. TAKE only when genuinely compelling."
+    ),
+    "balanced": (
+        "Most coins that pass safety are tradable: the default for a CLEAN "
+        "dossier is WATCH, not rejection. REJECT only on genuine red flags "
+        "(wash-trade signs — volume inconsistent with trade counts; dead or "
+        "decaying flow; a vertical run with no structure left; an old coin "
+        "with no socials). TAKE when the structure is solid — healthy "
+        "vol/liq and trader distribution, sensible age, momentum that is "
+        "building or consolidating rather than collapsing. Social "
+        "corroboration raises conviction but is NOT required for a take."
+    ),
+}
+
+SHARED_TAIL = (
     "Social evidence in the dossier (the owner's own network): "
     "`followed_open_by` = traders he follows who HOLD this token right now "
     "= the strongest corroboration available; `followed_exited_24h_by` = "
@@ -64,6 +91,14 @@ ASSESS_SYSTEM = (
     '0-100, "size_mult": 0.0-1.0, "reasons": ["...", "..."]} (2-4 short '
     "reason strings)."
 )
+
+
+def assess_system(posture: str = "selective") -> str:
+    return INTRO + POSTURES.get(posture, POSTURES["selective"]) + SHARED_TAIL
+
+
+# back-compat alias (read by tests/docs)
+ASSESS_SYSTEM = assess_system("selective")
 
 
 def load_cfg(config_dir: pathlib.Path) -> dict:
@@ -245,11 +280,12 @@ def extract_json(text: str) -> dict:
     raise ValueError("unbalanced JSON object")
 
 
-def assess(dossier: dict, temperature: float = 0.3) -> dict:
+def assess(dossier: dict, posture: str = "selective",
+           temperature: float = 0.3) -> dict:
     """LLM judgment: {verdict, conviction, size_mult, reasons} — validated."""
     user = ("Dossier for this candidate:\n"
             + json.dumps(dossier, indent=2, default=str))
-    reply = reflect.chat_completion(ASSESS_SYSTEM, user, temperature)
+    reply = reflect.chat_completion(assess_system(posture), user, temperature)
     obj = extract_json(reply)
     verdict = str(obj.get("verdict", "")).lower()
     if verdict not in ("take", "watch", "reject"):
@@ -262,11 +298,15 @@ def assess(dossier: dict, temperature: float = 0.3) -> dict:
     }
 
 
-def _recent_assessments(cand_path: pathlib.Path) -> dict[str, float]:
-    """mint → last assessment epoch (append-only file, latest wins)."""
-    out: dict[str, float] = {}
+def _read_candidate_state(cand_path: pathlib.Path) -> tuple[dict[str, dict], dict[str, float]]:
+    """One pass over the append-only ledger →
+    (mint → latest ASSESSED row, mint → latest safety-fail epoch).
+    The first drives cooldowns + promotion priority; the second keeps the
+    checklist from re-vetoing the same coin every 10 minutes."""
+    latest: dict[str, dict] = {}
+    fails: dict[str, float] = {}
     if not cand_path.exists():
-        return out
+        return latest, fails
     for line in cand_path.read_text().splitlines():
         line = line.strip()
         if not line:
@@ -275,11 +315,31 @@ def _recent_assessments(cand_path: pathlib.Path) -> dict[str, float]:
             row = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if row.get("assessment"):
-            ts = row.get("ts_unix") or 0
-            if ts >= out.get(row.get("mint", ""), 0):
-                out[row.get("mint", "")] = float(ts)
-    return out
+        mint = row.get("mint") or ""
+        if not mint:
+            continue
+        status = str(row.get("status") or "")
+        ts = float(row.get("ts_unix") or 0)
+        if status.startswith("assessed_"):
+            if ts >= float((latest.get(mint) or {}).get("ts_unix") or 0):
+                latest[mint] = row
+        elif status == "safety_fail":
+            if ts >= fails.get(mint, 0.0):
+                fails[mint] = ts
+    return latest, fails
+
+
+def _tier(prev: dict | None) -> tuple[int, float]:
+    """Assessment priority: 0 = watch promoting to take (most likely to
+    turn into a trade), 1 = never judged, 2 = re-judging a past reject.
+    Returns (tier, sort_key) — higher conviction sorts first in tier."""
+    if prev is None:
+        return 1, 0.0
+    status = str(prev.get("status") or "")
+    conviction = float((prev.get("assessment") or {}).get("conviction") or 0)
+    if status.endswith("_watch"):
+        return 0, -conviction  # highest conviction promotes first
+    return 2, 0.0
 
 
 def run_once(config_dir: pathlib.Path,
@@ -292,15 +352,18 @@ def run_once(config_dir: pathlib.Path,
 
     events: list[str] = []
     stats = {"trending": 0, "safe": 0, "vetoed": 0, "assessed": 0,
-             "cooldown": 0, "takes": 0, "watches": 0, "rejects": 0}
+             "cooldown": 0, "fail_cooldown": 0, "takes": 0, "watches": 0,
+             "rejects": 0}
 
     from . import safety, social
 
     rules = safety.load_rules(config_dir)
     cand_path = data_dir / "copy" / "candidates.jsonl"
     cand_path.parent.mkdir(parents=True, exist_ok=True)
-    recent = _recent_assessments(cand_path)
+    latest, recent_fails = _read_candidate_state(cand_path)
     cooldown_s = float(cfg.get("assess_cooldown_mins", 360)) * 60.0
+    fail_cooldown_s = float(cfg.get("safety_fail_cooldown_mins", 360)) * 60.0
+    posture = str(cfg.get("assess_posture", "selective"))
     now = time.time()
 
     # ---- social layer (TTL-cached; his follows + FOMO trending board) ----
@@ -331,27 +394,39 @@ def run_once(config_dir: pathlib.Path,
             "fomo_board_rank": t.get("rank"),
         })
     seen = {c["mint"] for c in candidates}
+
+    def add_gecko_rows(rows: list[dict]) -> None:
+        for row in rows:
+            if row["mint"] not in seen:
+                seen.add(row["mint"])
+                candidates.append(row)
+            else:
+                # board row queued — merge Gecko's live activity metrics
+                # so the assessor never reads zeros as "wash trading"
+                for c in candidates:
+                    if c["mint"] != row["mint"]:
+                        continue
+                    for k in ("pool", "pool_created_at", "liquidity_usd",
+                              "vol24_usd", "vol6_usd", "vol1_usd",
+                              "chg_h24_pct", "chg_h1_pct", "buys24",
+                              "sells24", "traders24", "price_usd"):
+                        if not c.get(k) and row.get(k):
+                            c[k] = row[k]
+                    break
+
     for net in cfg.get("networks", ["solana"]):
         try:
-            for row in fetch_trending(net, cfg["trend_url"]):
-                if row["mint"] not in seen:
-                    seen.add(row["mint"])
-                    candidates.append(row)
-                else:
-                    # board row queued — merge Gecko's live activity metrics
-                    # so the assessor never reads zeros as "wash trading"
-                    for c in candidates:
-                        if c["mint"] != row["mint"]:
-                            continue
-                        for k in ("pool", "pool_created_at", "liquidity_usd",
-                                  "vol24_usd", "vol6_usd", "vol1_usd",
-                                  "chg_h24_pct", "chg_h1_pct", "buys24",
-                                  "sells24", "traders24", "price_usd"):
-                            if not c.get(k) and row.get(k):
-                                c[k] = row[k]
-                        break
+            add_gecko_rows(fetch_trending(net, cfg["trend_url"]))
         except Exception as e:  # noqa: BLE001
             events.append(f"SCOUT {net} trending fetch failed: {str(e)[:120]}")
+    # early side: brand-new pools — trending only shows coins that ALREADY
+    # ran (the judge kept rejecting exactly that); fresh listings arrive here
+    if cfg.get("new_pools_url"):
+        for net in cfg.get("networks", ["solana"]):
+            try:
+                add_gecko_rows(fetch_trending(net, cfg["new_pools_url"]))
+            except Exception as e:  # noqa: BLE001
+                events.append(f"SCOUT {net} new-pools fetch failed: {str(e)[:120]}")
     stats["trending"] = len(candidates)
     if not candidates:
         events.append("SCOUT no trending candidates (network?) — nothing to hunt")
@@ -370,8 +445,19 @@ def run_once(config_dir: pathlib.Path,
                 "assessment": assessment,
             }, default=str) + "\n")
 
-    safe_dossiers: list[tuple[dict, dict]] = []
-    for row in candidates[:int(cfg.get("max_scout", 10))]:
+    # fail-cooldown first: don't re-vet the same coin every pass (faster
+    # runs AND the scout slots go to FRESH candidates)
+    eval_list: list[dict] = []
+    for c in candidates:
+        if now - recent_fails.get(c["mint"], 0.0) < fail_cooldown_s:
+            stats["fail_cooldown"] += 1
+            continue
+        eval_list.append(c)
+        if len(eval_list) >= int(cfg.get("max_scout", 10)):
+            break
+
+    safe_dossiers: list[tuple[int, float, dict, dict]] = []
+    for row in eval_list:
         try:
             rep = safety.evaluate_token(row["mint"], rules)
         except Exception as e:  # noqa: BLE001
@@ -385,16 +471,19 @@ def run_once(config_dir: pathlib.Path,
         stats["safe"] += 1
         dossier = build_dossier(row, rep, rules)
         dossier["social"] = social.social_fields(row["mint"], sctx)
-        last = recent.get(row["mint"], 0.0)
-        if now - last < cooldown_s:
+        prev = latest.get(row["mint"])
+        if prev is not None and now - float(prev.get("ts_unix") or 0) < cooldown_s:
             stats["cooldown"] += 1
             continue
-        safe_dossiers.append((row, dossier))
+        tier, key = _tier(prev)
+        safe_dossiers.append((tier, key, row, dossier))
 
-    # assess the freshest safe candidates, bounded by max_assess
-    for row, dossier in safe_dossiers[:int(cfg.get("max_assess", 3))]:
+    # promotion (past WATCH) first, then never-judged, then re-judged
+    # rejects — bounded by max_assess
+    safe_dossiers.sort(key=lambda t: (t[0], t[1]))
+    for _, _, row, dossier in safe_dossiers[:int(cfg.get("max_assess", 3))]:
         try:
-            verdict = assess(dossier)
+            verdict = assess(dossier, posture=posture)
         except Exception as e:  # noqa: BLE001
             events.append(f"SCOUT {row['symbol']} assess failed: {str(e)[:120]}")
             write_row(row, dossier, None, "assess_error")
@@ -412,9 +501,11 @@ def run_once(config_dir: pathlib.Path,
 
     events.append(
         f"SCOUT pass: {stats['trending']} trending · {stats['safe']} safe · "
-        f"{stats['vetoed']} safety-vetoed · {stats['assessed']} assessed "
+        f"{stats['vetoed']} safety-vetoed ({stats['fail_cooldown']} in "
+        f"fail-cooldown) · {stats['assessed']} assessed "
         f"(take {stats['takes']} / watch {stats['watches']} / reject "
-        f"{stats['rejects']}) · {sctx.get('follows_count', 0)} follows · "
+        f"{stats['rejects']}) · posture {posture} · "
+        f"{sctx.get('follows_count', 0)} follows · "
         f"{stats['cooldown']} in cooldown")
     return events, stats
 

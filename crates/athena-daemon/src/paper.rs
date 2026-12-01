@@ -408,7 +408,11 @@ pub fn process_takes(data_dir: &Path, cfg_file: &PaperFile) -> Vec<String> {
             tp: meme.tp,
             trail_activate: meme.trail_activate,
             trail_pct: meme.trail_pct,
-            signal_flip_exit: true,
+            signal_flip_exit: false, // event entries weren't signal-entered:
+                                     // flipping on mom20 sign = instant churn
+                                     // (proved live 2026-12-01: enter → 29s
+                                     // → exit). Price structure + LLM review
+                                     // manage meme exits instead.
             max_hold_h: meme.max_hold_h,
             kind: "meme".into(),
             entry_mode: "event".into(),
@@ -885,8 +889,11 @@ fn check_exit(
             });
         }
     }
-    // signal flip: the producer that entered says the thesis is gone
-    if cfg.signal_flip_exit && raw <= 0.0 {
+    // signal flip: the producer that entered says the thesis is gone.
+    // EVENT entries (scout takes) never signal-entered — a momentum flip
+    // would churn them instantly (live proof 2026-12-01: enter → 29s →
+    // exit), so the guard is code-level: no stored flag can re-enable it.
+    if cfg.signal_flip_exit && cfg.entry_mode != "event" && raw <= 0.0 {
         return Some(Exit {
             px: now_close,
             reason: format!("signal_flip ({raw:+.5})"),
@@ -1455,6 +1462,16 @@ mod tests {
         // hold: nothing triggered (cfg: flip on but raw positive, 168h backstop)
         let bars = vec![(0, 90.0), (h, 90.1)];
         assert!(check_exit(&bars, 1, &tpos(0), &cfg, h, 0.1).is_none());
+
+        // EVENT entries never signal-flip, even with the flag stored true
+        // (persisted universe entries from before the guard must stay safe)
+        let mut ev = tcfg();
+        ev.entry_mode = "event".into();
+        ev.signal_flip_exit = true;
+        assert!(
+            check_exit(&bars, 1, &tpos(0), &ev, h, -0.5).is_none(),
+            "event entry must not churn on a negative momentum reading"
+        );
     }
 
     #[test]

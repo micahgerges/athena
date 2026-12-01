@@ -74,16 +74,24 @@ READ — its verdicts queue, the gate decides.
 
 The hunter that finds what to trade, so nobody adds pairs by hand:
 
-- **SCOUT** — GeckoTerminal trending pools (keyless) per network
-  (`config/agent.yaml`: networks, max_scout, max_assess, cooldown).
+- **SCOUT** — three sources: FOMO's trending board (the crowd order),
+  GeckoTerminal trending pools, and **new pools** (the early side —
+  trending only shows coins that already ran). Candidates that failed
+  the checklist skip re-vetting for `safety_fail_cooldown_mins` (faster
+  passes, slots go to fresh coins).
 - **RESEARCH** — each candidate runs the TokenSafety checklist
   (`memecoin_rules.yaml`): liquidity/volume/age bands, holder
   concentration, mint/freeze authority, socials. Failures are recorded
   as rejects — never judged by the LLM.
 - **ASSESS** — mimo scores SAFE dossiers on a rubric →
   `take | watch | reject` + conviction + **size multiplier** (0–1; the
-  risk gate's absolute cap always wins). The judgment, not the gate,
-  decides *whether* and *how much*.
+  risk gate's absolute cap always wins over it). The judgment, not the
+  gate, decides *whether* and *how much*. **Ordering**: past WATCHes
+  re-judge first (promotion lane — the likeliest takes), then
+  never-judged coins, then re-judged rejects; bounded by `max_assess`.
+  **Posture** (`assess_posture: selective|balanced`) is the owner's
+  risk-appetite knob — it moves how often the judge says yes, never the
+  gate.
 
 Runs: `python -m athena_research scout` (manual) or automatically — the
 daemon heartbeat launches a pass every `interval_secs` in a detached
@@ -126,8 +134,9 @@ followed seller is a warning.
 3. **Fill** — on the next NEW bar, the entry runs the ordinary **risk
    gate** (never around it): `size_mult` (the assessor's conviction)
    scales `position_frac` down; the gate can only shrink further.
-4. **Manage** — the standard dynamic exits (stop → tp → trail →
-   signal-flip → 72h backstop + LLM review) and mark-to-market apply
+4. **Manage** — stop → tp → trail → 72h backstop + LLM review (NOT
+   signal-flip: event entries were never signal-entered, so a momentum
+   flip would churn them instantly — proved live). Mark-to-market
    unchanged. On exit the meme DROPS from the universe — a re-entry
    needs a fresh take. Vetoes drop it too.
 5. **Watch it** — `exec`-kind journal events, the `paper.db` position

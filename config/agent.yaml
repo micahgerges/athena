@@ -2,9 +2,18 @@
 # Scheduled by the daemon; `python -m athena_research scout` runs one pass.
 enabled: true
 networks: [solana]
-max_scout: 10       # candidates through the safety checklist per pass
+max_scout: 15       # candidates through the safety checklist per pass
 max_assess: 3       # LLM judgments per pass (cost + rate bound)
 assess_cooldown_mins: 360   # never re-judge the same mint sooner than this
+safety_fail_cooldown_mins: 360  # don't re-veto the same coin every pass —
+                                # faster runs, scout slots go to FRESH coins
+
+# Owner risk appetite (2026-12-01: "could/should be taking more trades"):
+#   selective — old high bar: reject unless genuinely compelling
+#   balanced  — clean dossier ⇒ WATCH; REJECT only on real red flags;
+#               TAKE on solid structure (social raises conviction, not required)
+# The risk gate's absolute cap is untouched by EITHER posture.
+assess_posture: balanced
 
 # Social layer — what HIS people are trading (fomoapi.io, TTL-cached):
 # follows pulled weekly, positions of the TOP-K most profitable follows
