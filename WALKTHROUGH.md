@@ -203,6 +203,7 @@ hours — §9).
 | `pbo.py` | CSCV Probability of Backtest Overfitting (924 splits) | "is our best config noise?" |
 | `readiness.py` | DESIGN §7 gates G1–G5 → READY / NOT READY | thresholds hard-coded; the agent cannot move its graduation bar |
 | `reflect.py` | nightly LLM pass: post-mortem + rules + hypotheses | reads-only; hypotheses are `proposed`, never auto-tested |
+| `decision.py` | **decision model**: trained policy state → P(action-worthwhile) (LightGBM + isotonic calibration) | utility labels (net > 30bps), registered τ=0.62, temporal split, no-lookahead proven in selftest — the System-1 layer; LLM stays System 2 |
 | `copy.py` | FomoTop scorecard (trust prior) + memecoin mirror replay | keyless; honors KILL/pause; demo-labeled runs never count as evidence |
 | `safety.py` | TokenSafety checklist (DexScreener + RugCheck + pump) | critical rule with no data = no trade (fails closed) |
 | `agent.py` | the Scout: trending → safety → mimo assess → `candidates.jsonl` | fences: only SAFE dossiers reach the LLM; it judges, the gate sizes |

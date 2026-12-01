@@ -26,6 +26,7 @@ docker compose exec athena python -m athena_research sweep   # variant grid
 docker compose exec athena python -m athena_research ledger --tail 20
 docker compose exec athena python -m athena_research scout   # the hunter: SCOUT → RESEARCH → ASSESS
 docker compose exec athena python -m athena_research outcomes --hours 48 --report  # grade the judge
+docker compose exec athena python -m athena_research decision    # train the decision model (policy → P(action))
 ```
 
 ## Scout & social layer (`agent.py`, `social.py`)

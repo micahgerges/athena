@@ -55,6 +55,9 @@ docker compose exec athena python -m athena_research scout
 # grade the judge: forward returns per verdict class (+ --report)
 docker compose exec athena python -m athena_research outcomes --hours 48
 
+# the decision model: train the policy (state → P(action-worthwhile))
+docker compose exec athena python -m athena_research decision
+
 # dashboard — http://192.168.0.100:7788/ from any device on your LAN
 # (read-only open; pause/resume/kill buttons need the token from
 #  .env — the browser prompts once)

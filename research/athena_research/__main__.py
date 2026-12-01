@@ -537,6 +537,60 @@ def cmd_selftest(args) -> int:
           str(agent_mod._tier({"status": "assessed_watch",
                                "assessment": {"conviction": 80}})))
 
+    # 23) decision model: ex-ante features, utility labels, train+calibrate
+    from . import decision as dm
+
+    rng = np.random.default_rng(7)
+    n_syn = 3000
+    idx_syn = pd.date_range("2024-01-01", periods=n_syn, freq="h", tz="UTC")
+    drift = np.where(np.arange(n_syn) < 1500, 0.0006, -0.0004)
+    closes_syn = pd.Series(
+        100.0 * np.cumprod(1.0 + drift + 0.003 * rng.standard_normal(n_syn)),
+        index=idx_syn)
+    vols_syn = pd.Series(1000.0 + 200.0 * rng.random(n_syn), index=idx_syn)
+
+    # no-lookahead: perturb the FUTURE → features up to the cut unchanged
+    f1 = dm.features(closes_syn, vols_syn)
+    c2 = closes_syn.copy()
+    c2.iloc[2000:] *= 1.5
+    f2 = dm.features(c2, vols_syn)
+    check("decision features ex-ante",
+          f1.iloc[:2000].equals(f2.iloc[:2000]),
+          "future perturbation leaked into past features")
+
+    # utility labels: flat → never clears costs; a +1% jump at the horizon
+    # from the decision bar → clears the 30bps floor
+    flat = pd.Series([100.0] * 40,
+                     index=pd.date_range("2024-01-01", periods=40,
+                                         freq="h", tz="UTC"))
+    y_flat, _ = dm.labels(flat, horizon=2, cost=0.003)
+    check("decision label: no edge → 0", int(y_flat.iloc[10]) == 0,
+          str(y_flat.iloc[10]))
+    jumped = flat.copy()
+    jumped.iloc[12] = 101.0
+    y_j, _ = dm.labels(jumped, horizon=2, cost=0.003)
+    check("decision label: cleared cost → 1", int(y_j.iloc[10]) == 1,
+          str(y_j.iloc[10]))
+
+    # train + isotonic-calibrate offline (seconds, no network)
+    df_syn = pd.DataFrame({"close": closes_syn, "volume": vols_syn})
+    rep = dm.train_pair("SYN/USDT", df_syn)
+    check("decision trains honestly",
+          rep["n"] > 1000 and 0.0 <= rep["ece_cal"] <= 1.0
+          and 0.0 <= rep["auc"] <= 1.0 and rep["brier_cal"] <= 1.0,
+          str({k: rep[k] for k in ("n", "auc", "ece_cal")}))
+    check("decision reliability bounded",
+          all(0.0 <= ph <= 1.0 and 0.0 <= emp <= 1.0
+              for _, _, _, ph, emp in rep["reliability"]),
+          str(rep["reliability"]))
+
+    # save → load → predict round-trip (the Phase-2 live interface)
+    with tempfile.TemporaryDirectory() as td:
+        dm.save_model("SYN/USDT", rep["model"], rep["iso"], pathlib.Path(td))
+        p = dm.predict("SYN/USDT", f1.iloc[1999].to_dict(),
+                       out_dir=pathlib.Path(td))
+        check("decision predict roundtrip", 0.0 <= p <= 1.0, str(p))
+
     if failures:
         print(f"selftest: {len(failures)} FAILED ({failures})")
         return 1
@@ -677,6 +731,13 @@ def cmd_outcomes(args) -> int:
     return outcome.run(hours=args.hours, report=args.report)
 
 
+def cmd_decision(args) -> int:
+    """Train/evaluate the decision model (policy: state → P(action))."""
+    from . import decision
+
+    return decision.run(pairs=args.pair or None)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="athena_research", description="Athena research + scout")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -737,6 +798,10 @@ def main(argv=None) -> int:
     p.add_argument("--hours", type=float, default=24.0)
     p.add_argument("--report", action="store_true", help="also write data/bench/verdict-review-*.md")
 
+    p = sub.add_parser("decision", help="train the decision model (policy: state → P(action))")
+    p.add_argument("--pair", action="append", default=None,
+                   help="default: BTC/USDT + ETH/USDT from the data plane")
+
     p = sub.add_parser("copy", help="FomoTop leaderboard → trader trust scorecard (keyless)")
     p.add_argument("--show", type=int, default=15, help="rows to print")
     p.add_argument("--mirror", action="store_true", help="replay copy signals (offline sim)")
@@ -752,7 +817,8 @@ def main(argv=None) -> int:
            "walkforward": cmd_walkforward, "reflect": cmd_reflect,
            "readiness": cmd_readiness, "pbo": cmd_pbo,
            "analyze": cmd_analyze, "copy": cmd_copy,
-           "scout": cmd_scout, "outcomes": cmd_outcomes}[args.cmd](args)
+           "scout": cmd_scout, "outcomes": cmd_outcomes,
+           "decision": cmd_decision}[args.cmd](args)
     return ret if isinstance(ret, int) else 0
 
 
