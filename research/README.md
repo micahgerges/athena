@@ -18,12 +18,12 @@ Where Python earns its place:
 ## CLI
 
 ```sh
-docker compose --profile research run --rm research python -m athena_research selftest
-docker compose --profile research run --rm research python -m athena_research download \
+docker compose exec athena python -m athena_research selftest
+docker compose exec athena python -m athena_research download \
     --pair BTC/USD --since 2021-01-01
-docker compose --profile research run --rm research python -m athena_research bench
-docker compose --profile research run --rm research python -m athena_research sweep   # variant grid
-docker compose --profile research run --rm research python -m athena_research ledger --tail 20
+docker compose exec athena python -m athena_research bench
+docker compose exec athena python -m athena_research sweep   # variant grid
+docker compose exec athena python -m athena_research ledger --tail 20
 ```
 
 ## GPU (optional — time-sliced, never co-resident)
@@ -36,13 +36,13 @@ The working pattern is a **GPU window** (same one DI's own evals use):
 
 ```sh
 # 1) one-time: build the CUDA image (~2.5GB wheel, when the host is idle)
-TORCH_INDEX=cu124 docker compose build research
+TORCH_INDEX=cu124 docker compose build athena
 
 # 2) open the window: pause DI's llama-server  → see /bulk/DI/INFERENCE.md §5
 #    (their scoring runs do exactly this, then serve-production.sh relaunches)
 
 # 3) bench on GPU (seconds instead of ~25 CPU-minutes)
-TORCH_DEVICE=cuda docker compose --profile research run --rm research \
+docker compose exec -e TORCH_DEVICE=cuda athena \
     python -m athena_research bench
 
 # 4) close the window: relaunch DI production

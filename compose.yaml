@@ -1,8 +1,13 @@
-# Athena stack — athena (Rust daemon + dashboard) + research (Python sidecar).
+# Athena — ONE service: Rust daemon + Python research runtime in the same
+# container (owner, 2026-12-01: "research should be part of the main thing").
 services:
   athena:
-    build: .
-    image: athena:0.1.0
+    build:
+      context: .
+      args:
+        # CPU default; GPU window: ATHENA_TORCH_INDEX=cu124 docker compose build athena
+        TORCH_INDEX: ${ATHENA_TORCH_INDEX:-https://download.pytorch.org/whl/cpu}
+    image: athena:0.2.0
     container_name: athena
     restart: unless-stopped
     command:
@@ -18,66 +23,25 @@ services:
     ports:
       # LAN-reachable: http://192.168.0.100:7788/ — controls still require
       # the dashboard token (browser prompts once; GETs are read-only).
-      # Tighter: revert to "127.0.0.1:7788:7788" + SSH tunnel.
       - "7788:7788"
+    environment:
+      TORCH_DEVICE: ${TORCH_DEVICE:-cpu}
+    env_file:
+      - ./.env   # LLM_* + DASHBOARD_TOKEN + HELIUS_API_KEY + FOMOAPI_KEY
     volumes:
       - ./config:/app/config:ro
       - ./data:/app/data
       - ./.env:/app/.env:ro
-      # Read-only anchor shared from JARVIS: approved-owner Signal UUID so
-      # alerts reach the same thread hermes' turn-done plugin texts.
-      # (HOST path is /bulk/jarvis — /jarvis only exists inside containers,
-      #  and Docker would silently mkdir the missing source as a directory.)
+      # Read-only anchor from JARVIS: approved-owner Signal UUID so alerts
+      # reach the same thread hermes' turn-done plugin texts.
+      # (HOST path is /bulk/jarvis — /jarvis only exists inside containers.)
       - /bulk/jarvis/data/platforms/pairing/signal-approved.json:/run/pairing/signal-approved.json:ro
     # Join JARVIS's network: signal-cli:8080 (alerts) + opencode:4096 (LLM).
     networks:
       - jarvis-opencode
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-
-  # Python research sidecar (M1): Kraken→Parquet data plane, baselines,
-  # Kronos/Chronos/LightGBM benches, trial ledger. CPU-only — never touches
-  # the DI GPU. Profile-gated: only runs when explicitly asked:
-  #   docker compose --profile research run --rm research \
-  #     python -m athena_research bench
-  research:
-    build:
-      context: ./research
-      args:
-        # CPU default; GPU window: TORCH_INDEX=cu124 docker compose build research
-        TORCH_INDEX: ${TORCH_INDEX:-https://download.pytorch.org/whl/cpu}
-    image: athena-research:0.1.0
-    profiles: ["research"]
-    environment:
-      # cpu (default) | cuda — only with the CUDA-built image + GPU handoff
-      TORCH_DEVICE: ${TORCH_DEVICE:-cpu}
-    env_file:
-      - ./.env   # LLM_* for the reflection loop (and dashboard token)
-    volumes:
-      - ./data:/app/data
-      - ./config:/app/config:ro
-    # reaches simurg:8900 (opencode-go LLM proxy) for the reflection loop
-    networks:
-      - jarvis-opencode
-
-  # GPU-window variant — same image tag (build it with
-  # TORCH_INDEX=cu124), requests the NVIDIA GPU, TORCH_DEVICE=cuda.
-  # ONLY while DI's llama-server is paused — see research/README.md § GPU.
-  research-gpu:
-    image: athena-research:0.1.0
-    profiles: ["research-gpu"]
-    environment:
-      TORCH_DEVICE: cuda
-      # chronos-2 burned 6.78GB at chunk 48 on the 8GB card — bind it down
-      CHRONOS_CHUNK: "12"
-      PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
-    env_file:
-      - ./.env
-    networks:
-      - jarvis-opencode
+    # GPU visible to the container (host has nvidia toolkit); torch defaults
+    # to CPU via TORCH_DEVICE — GPU windows flip it. Never co-resident with
+    # DI's llama-server (7/8GB held) — see research/README.md § GPU.
     deploy:
       resources:
         reservations:
@@ -85,9 +49,11 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu]
-    volumes:
-      - ./data:/app/data
-      - ./config:/app/config:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 networks:
   jarvis-opencode:

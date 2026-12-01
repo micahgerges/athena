@@ -125,7 +125,7 @@ hours — §9).
 | `copy.py` | FomoTop scorecard (trust prior) + memecoin mirror replay | keyless; honors KILL/pause; demo-labeled runs never count as evidence |
 | `walkforward` gates | `none/sma100/sma200/sma4800` | regime filters; both sma200 (8-day!) and sma4800 (200-day) **failed** their declared bars — recorded |
 
-CLI (all): `docker compose --profile research run --rm research python -m athena_research <cmd>` —
+CLI (all): `docker compose exec athena python -m athena_research <cmd>` —
 `selftest · download · bench · sweep · walkforward · analyze · pbo · readiness · reflect · copy · ledger`.
 
 ### Copy intel (from fomotop.money/guide, 2026-10 edition)
@@ -208,8 +208,10 @@ Facts that shape the memecoin lane — worth knowing before you suggest changes:
 ## 10. Ops (the unglamorous part)
 
 - **Deploy**: `docker compose up -d --build` (host rule: one heavy job at
-  a time; check `free -g` first). Services: `athena` (24/7),
-  `research` / `research-gpu` (profile-gated, on demand).
+  a time; check `free -g` first). ONE service: `athena` — the Rust daemon
+  and the Python research runtime live in the same container (owner:
+  2026-12-01, no sidecar); research runs via `docker compose exec athena
+  python -m athena_research …`.
 - **GPU windows**: the 3060 Ti belongs to DI (7/8GB). For GPU benches:
   pause llama-server → `TORCH_DEVICE=cuda` run → `/bulk/DI/serve-production.sh`.
   Never co-resident. Details: `research/README.md § GPU`.

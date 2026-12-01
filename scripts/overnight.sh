@@ -10,7 +10,7 @@
 set -u
 cd /bulk/athena || exit 1
 LOG=/bulk/athena/data/bench/overnight.log
-R="docker compose --profile research run --rm research python -m athena_research"
+R="docker compose exec -T athena python -m athena_research"
 
 log() { echo "$(date -u +%FT%TZ) $*" >> "$LOG"; }
 
