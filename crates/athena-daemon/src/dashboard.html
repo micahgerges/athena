@@ -86,6 +86,16 @@
   #chartBox { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 6px; position: relative; }
   #chart { width: 100%; height: 400px; }
   #chartNote { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--dim); font-size: 13px; pointer-events: none; }
+  /* position card floating over the TradingView iframe (TV's free embed
+     exposes no drawing API — verified: no createShape in any embed
+     bundle — so OUR overlay carries the position) */
+  #tvPos { position: absolute; top: 10px; left: 10px; z-index: 5; display: none;
+    background: rgba(19,23,34,.92); border: 1px solid var(--line); border-radius: 8px;
+    padding: 8px 10px; font-size: 12px; color: var(--txt); pointer-events: none;
+    line-height: 1.55; min-width: 170px; }
+  #tvPos .t { color: var(--gold); font-weight: 650; margin-bottom: 2px; }
+  #tvPos .r { display: flex; justify-content: space-between; gap: 14px; }
+  #tvPos .r span:first-child { color: var(--dim); }
   .tv { color: var(--dim); font-size: 11px; }
   .tv a { color: var(--blue); text-decoration: none; }
 </style>
@@ -112,6 +122,7 @@
   <div id="chartBox">
     <div id="chart"></div>
     <div id="tvBox" style="display:none; width:100%; height:400px;"></div>
+    <div id="tvPos"></div>
     <div id="chartNote"></div>
   </div>
 
@@ -290,12 +301,34 @@ function ensureTvScript() {
   return tvScriptPromise;
 }
 
+function renderTvPosition() {
+  // floating position card over the TradingView embed: the free widget
+  // has no drawing API, so the entry/mark/PnL live HERE instead
+  const el = document.getElementById('tvPos');
+  if (!el) return;
+  const pos = chartMode === 'tv' && paperCache
+    ? (paperCache.open || []).find(o => o.pair === curPair)
+    : null;
+  if (!pos) { el.style.display = 'none'; el.innerHTML = ''; return; }
+  const unreal = Number(pos.unreal ?? 0);
+  const pct = pos.unreal_pct;
+  el.innerHTML =
+    `<div class="t">${pos.label || pos.cfg_id} · OPEN</div>` +
+    `<div class="r"><span>entry</span><span>${Number(pos.entry_px)}</span></div>` +
+    `<div class="r"><span>now</span><span>${pos.now_px != null ? Number(pos.now_px) : '–'}</span></div>` +
+    `<div class="r"><span>size</span><span>${Number(pos.qty).toLocaleString(undefined, { maximumFractionDigits: 4 })} · $${Number(pos.notional).toFixed(2)}</span></div>` +
+    `<div class="r"><span>unreal</span><span style="color:${unreal < 0 ? '#e5484d' : '#3fb96f'}">` +
+    `${unreal >= 0 ? '+' : ''}${unreal.toFixed(2)}$${pct != null ? ` (${Number(pct) >= 0 ? '+' : ''}${Number(pct).toFixed(2)}%)` : ''}</span></div>`;
+  el.style.display = 'block';
+}
+
 function applyMode() {
   const isTv = chartMode === 'tv';
   document.getElementById('chart').style.display = isTv ? 'none' : '';
   const tvBox = document.getElementById('tvBox');
   tvBox.style.display = isTv ? 'block' : 'none';
   const note = document.getElementById('chartNote');
+  renderTvPosition();
   if (!isTv) {
     tvBox.innerHTML = '';
     note.textContent = '';
@@ -350,6 +383,7 @@ function selectPair(p) {
     c.classList.toggle('active', c.dataset.pair === p));
   renderMarkers();   // markers belong to THIS coin only (re-filter now,
                      // before the new bars even arrive)
+  renderTvPosition();
   if (chartMode === 'tv') applyMode(); else loadBars();
 }
 
@@ -625,6 +659,7 @@ async function loadPaper() {
     const p = await api('/api/paper');
     paperCache = p;
     renderMarkers();
+    renderTvPosition();
     document.getElementById('paperMeta').textContent = p.enabled
       ? `live feed · simulated fills · last bar ${p.last_bar ? p.last_bar.slice(5, 16) : '—'}`
       : 'disabled in config/paper.yaml';
