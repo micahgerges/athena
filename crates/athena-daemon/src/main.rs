@@ -34,6 +34,7 @@ use std::time::Duration;
 const DASHBOARD_PAGE: &str = include_str!("dashboard.html");
 const CHART_LIB: &str = include_str!("vendor/lightweight-charts.standalone.production.js");
 const TV_DATAFEED: &str = include_str!("vendor/tv-datafeed.js");
+const KLINE_LIB: &str = include_str!("vendor/klinecharts.min.js");
 
 #[derive(Parser)]
 #[command(
@@ -562,6 +563,18 @@ async fn h_tv_datafeed() -> impl IntoResponse {
     )
 }
 
+/// KLineChart (Apache-2.0) — the "pro tools" engine: drawing toolbar +
+/// indicators for ALL coins, no license gate.
+async fn h_kline_lib() -> impl IntoResponse {
+    (
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )],
+        KLINE_LIB,
+    )
+}
+
 // ---------------------------------------------------------------- producers
 
 #[derive(serde::Deserialize)]
@@ -879,6 +892,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/chat", post(h_chat))
         .route("/vendor/lightweight-charts.js", get(h_chart_lib))
         .route("/vendor/tv-datafeed.js", get(h_tv_datafeed))
+        .route("/vendor/klinecharts.js", get(h_kline_lib))
         // TradingView Advanced Charts runtime (files land here after the
         // owner's access request — README in that dir explains; empty
         // until then, so requests 404 and the dashboard falls back)

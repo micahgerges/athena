@@ -232,3 +232,10 @@ it never bypasses sizing. Copy-lag is assumed and modeled — the scorecard uses
    no exchange listing, so memes always render on the self-hosted chart
    with their Gecko candles). Drawing tools visible
    (`hide_side_toolbar: 0`).
+   **Follow-up same day**: the owner dropped the Advanced Charts (full
+   library) access request — it requires a company + signed agreement
+   ("not worth it"). The shipped full-tools engine is therefore
+   **KLineChart** (Apache-2.0, vendored, third chart mode "pro tools"):
+   drawing toolbar + indicators for ALL coins on our own data, with the
+   entry line drawn on the chart. `vendor/charting_library/` stays
+   dormant in case the owner ever wants to revisit.

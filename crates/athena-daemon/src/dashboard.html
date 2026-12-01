@@ -119,9 +119,25 @@
 
   <h2>Market chart <span class="tv" id="chartMeta"></span></h2>
   <div class="limits" id="pairBtns" style="margin-bottom:8px"></div>
+  <div class="limits" id="toolsBar" style="display:none;margin-bottom:8px">
+    <span class="chip" style="border:none;background:transparent;color:var(--dim)">draw:</span>
+    <span class="chip click" data-tool="ray">trend</span>
+    <span class="chip click" data-tool="straightLine">h-line</span>
+    <span class="chip click" data-tool="rect">rect</span>
+    <span class="chip click" data-tool="arrow">arrow</span>
+    <span class="chip click" data-tool="fibonacci">fib</span>
+    <span class="chip click" data-tool="clear">clear</span>
+    <span class="chip" style="border:none;background:transparent;color:var(--dim)">indicators:</span>
+    <span class="chip click" data-ind="MA">MA</span>
+    <span class="chip click" data-ind="VOL">VOL</span>
+    <span class="chip click" data-ind="MACD">MACD</span>
+    <span class="chip click" data-ind="RSI">RSI</span>
+    <span class="chip click" data-ind="BOLL">BOLL</span>
+  </div>
   <div id="chartBox">
     <div id="chart"></div>
     <div id="tvBox" style="display:none; width:100%; height:400px;"></div>
+    <div id="toolsBox" style="display:none; width:100%; height:400px; background:#131722;"></div>
     <div id="tvPos"></div>
     <div id="chartNote"></div>
   </div>
@@ -213,6 +229,10 @@ let tvSymbols = {};
 // feature-detected — absent until the owner's access request lands.
 let tvLibPromise = null, tvLibReady = false, tvLib = null, tvLibActive = false;
 let tvPosLine = null;
+// "pro tools" engine: KLineChart (Apache-2.0) — drawing toolbar +
+// indicators for ALL coins (our data, mints included), no license gate.
+let klinePromise = null, klineReady = false;
+let kc = null, kcPair = null, kcLastTs = 0, kcBars = [], kcInd = {};
 
 // mint/pair → coin name ("Huss"); falls back to the raw pair for majors
 function labelFor(p) { return pairLabels[p] || p; }
@@ -265,7 +285,7 @@ function buildPairButtons(pairs) {
   sep.style.background = 'transparent';
   sep.style.pointerEvents = 'none';
   box.appendChild(sep);
-  [['self', 'self-hosted'], ['tv', 'TradingView']].forEach(([m, lbl]) => {
+  [['self', 'self-hosted'], ['tools', 'pro tools'], ['tv', 'TradingView']].forEach(([m, lbl]) => {
     const b = document.createElement('span');
     b.className = 'chip click' + (chartMode === m ? ' active' : '');
     b.textContent = lbl;
@@ -312,7 +332,7 @@ function renderTvPosition() {
   // LINE instead (refreshTvPositionLine), so the card stays out of it.
   const el = document.getElementById('tvPos');
   if (!el) return;
-  const pos = (chartMode === 'tv' && !tvLibActive && paperCache)
+  const pos = ((chartMode === 'tv' && !tvLibActive) || chartMode === 'tools') && paperCache
     ? (paperCache.open || []).find(o => o.pair === curPair)
     : null;
   if (!pos) { el.style.display = 'none'; el.innerHTML = ''; return; }
@@ -422,13 +442,150 @@ function bootTvLibrary(pair) {
   }
 }
 
+// ---------- "pro tools" engine: KLineChart (Apache-2.0, vendored) ----------
+function ensureKline() {
+  if (klineReady) return Promise.resolve(true);
+  if (!klinePromise) {
+    klinePromise = fetch('/vendor/klinecharts.js', { method: 'HEAD' })
+      .then(r => {
+        if (!r.ok) return false;
+        return new Promise((resolve, reject) => {
+          const s = document.createElement('script');
+          s.src = '/vendor/klinecharts.js';
+          s.onload = () => { klineReady = true; resolve(true); };
+          s.onerror = () => reject(new Error('klinecharts failed to load'));
+          document.head.appendChild(s);
+        });
+      })
+      .catch(() => false);
+  }
+  return klinePromise;
+}
+
+function bootTools(pair) {
+  if (!kc) {
+    try {
+      kc = klinecharts.init('toolsBox');
+      try {
+        kc.setStyles({
+          grid: { horizontal: { color: '#1b2230' }, vertical: { color: '#1b2230' } },
+          candle: { bar: {
+            upColor: '#3fb96f', downColor: '#e5484d', noChangeColor: '#888888',
+            upBorderColor: '#3fb96f', downBorderColor: '#e5484d',
+            upWickColor: '#3fb96f', downWickColor: '#e5484d',
+          } },
+          xAxis: { tickText: { color: '#7b8699' } },
+          yAxis: { tickText: { color: '#7b8699' } },
+          separator: { color: '#232a38' },
+        });
+      } catch (e) { console.error('kline styles', e); }
+    } catch (e) {
+      document.getElementById('toolsBox').innerHTML =
+        `<div style="display:flex;height:100%;align-items:center;justify-content:center;color:#7b8699;font-size:13px">
+          tools engine failed to start (${e.message || e})</div>`;
+      return;
+    }
+  }
+  loadToolsBars();
+}
+
+async function loadToolsBars() {
+  if (chartMode !== 'tools' || !kc) return;
+  const note = document.getElementById('chartNote');
+  try {
+    const res = await fetch(`/api/bars?pair=${encodeURIComponent(curPair)}&interval=${chartInterval}&limit=1000`);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const rows = await res.json();
+    if (!rows.length) { note.textContent = 'no bars yet — fetching…'; return; }
+    note.textContent = '';
+    const bars = rows.map(r => ({
+      timestamp: r.time * 1000,   // klinecharts wants ms
+      open: r.open, high: r.high, low: r.low, close: r.close, volume: r.volume,
+    }));
+    kcBars = bars;
+    const src = curPair.includes('/') ? 'Kraken public OHLC' : 'GeckoTerminal hourly';
+    document.getElementById('chartMeta').textContent =
+      `${labelFor(curPair)} · ${chartInterval}min · ${rows.length} bars · source: ${src} · pro tools`;
+    if (kcPair !== curPair) {
+      kc.applyNewData(bars);
+      kcPair = curPair;
+      kcLastTs = bars[bars.length - 1].timestamp;
+      drawToolsEntry();
+    } else {
+      const last = bars[bars.length - 1];
+      if (last.timestamp >= kcLastTs) {
+        try { kc.updateData(last); } catch (e) {}
+        kcLastTs = last.timestamp;
+      }
+    }
+  } catch (e) {
+    note.textContent = 'chart data unavailable: ' + (e.message || e);
+  }
+}
+
+function drawToolsEntry() {
+  // entry price line on the tools chart (position card shows alongside)
+  if (!kc || !kcBars.length) return;
+  try { kc.removeOverlay({ id: 'athena-entry' }); } catch (e) {}
+  if (!paperCache || !curPair) return;
+  const pos = (paperCache.open || []).find(o => o.pair === curPair);
+  if (!pos) return;
+  try {
+    kc.createOverlay({
+      id: 'athena-entry',
+      name: 'straightLine',
+      lock: true,
+      points: [
+        { timestamp: kcBars[0].timestamp, value: Number(pos.entry_px) },
+        { timestamp: kcBars[kcBars.length - 1].timestamp, value: Number(pos.entry_px) },
+      ],
+      styles: { line: { color: '#5b9dff' } },
+    });
+  } catch (e) { console.error('entry line', e); }
+}
+
+function toggleKcIndicator(name) {
+  if (!kc) return;
+  try {
+    if (kcInd[name]) {
+      try { kc.removeIndicator({ id: 'i-' + name }); }
+      catch (e) { try { kc.removeIndicator({ name }); } catch (e2) {} }
+      kcInd[name] = false;
+    } else {
+      kc.createIndicator(name, false, { id: 'i-' + name });
+      kcInd[name] = true;
+    }
+  } catch (e) { console.error('indicator', name, e); }
+}
+
+// toolbar: drawing tools + indicators (chips above the chart box)
+document.addEventListener('click', ev => {
+  const t = ev.target.closest && ev.target.closest('#toolsBar .chip');
+  if (!t) return;
+  if (t.dataset.tool) {
+    if (!kc) return;
+    try {
+      if (t.dataset.tool === 'clear') { kc.removeOverlay(); drawToolsEntry(); }
+      else kc.createOverlay({ name: t.dataset.tool });
+    } catch (e) { console.error('overlay', t.dataset.tool, e); }
+  } else if (t.dataset.ind) {
+    toggleKcIndicator(t.dataset.ind);
+  }
+});
+
 async function applyMode() {
   const isTv = chartMode === 'tv';
-  document.getElementById('chart').style.display = isTv ? 'none' : '';
+  const isTools = chartMode === 'tools';
+  document.getElementById('chart').style.display = (isTv || isTools) ? 'none' : '';
   const tvBox = document.getElementById('tvBox');
   tvBox.style.display = isTv ? 'block' : 'none';
+  const toolsBox = document.getElementById('toolsBox');
+  toolsBox.style.display = isTools ? 'block' : 'none';
+  const toolsBar = document.getElementById('toolsBar');
+  toolsBar.style.display = isTools ? 'flex' : 'none';
   const note = document.getElementById('chartNote');
-  if (!isTv) {
+
+  if (!isTv && !isTools) {
     destroyTvLib();
     tvBox.innerHTML = '';
     note.textContent = '';
@@ -436,6 +593,24 @@ async function applyMode() {
     loadBars();
     return;
   }
+
+  if (isTools) {
+    // KLineChart: our candles + drawing tools + indicators, all coins
+    destroyTvLib();
+    tvBox.innerHTML = '';
+    note.textContent = '';
+    renderTvPosition();
+    let ok = false;
+    try { ok = await ensureKline(); } catch (e) { ok = false; }
+    if (chartMode !== 'tools') return;
+    if (!ok) {
+      note.textContent = 'tools engine failed to load — self-hosted chart still works';
+      return;
+    }
+    bootTools(curPair);
+    return;
+  }
+
   note.textContent = '';
   let libOk = false;
   try { libOk = await ensureTvLibrary(); } catch (e) { libOk = false; }
@@ -554,6 +729,7 @@ function renderMarkers() {
 }
 
 async function loadBars() {
+  if (chartMode === 'tools') { loadToolsBars(); return; }
   if (chartMode === 'tv' || !curPair || !candleSeries) return;
   const note = document.getElementById('chartNote');
   try {
@@ -780,6 +956,7 @@ async function loadPaper() {
     renderMarkers();
     renderTvPosition();
     refreshTvPositionLine();
+    drawToolsEntry();
     document.getElementById('paperMeta').textContent = p.enabled
       ? `live feed · simulated fills · last bar ${p.last_bar ? p.last_bar.slice(5, 16) : '—'}`
       : 'disabled in config/paper.yaml';

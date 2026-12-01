@@ -1,5 +1,13 @@
 # TradingView Advanced Charts runtime — GOES IN THIS DIRECTORY
 
+> **OWNER DECISION (2026-12-01): not pursuing access.** The request
+> form wants a company + back-and-forth ("not worth it"). The shipped
+> full-tools engine is **KLineChart** (Apache-2.0, vendored at
+> `src/vendor/klinecharts.min.js`, dashboard mode **"pro tools"**) —
+> drawing toolbar + indicators for all coins, zero license gate. This
+> directory stays dormant in case that changes; nothing else depends
+> on it.
+
 The full tools UI FOMO runs on their memecoin charts = this library with
 OUR datafeed (exchange `ATHENA`, candles from bars.db — mints included).
 Access is RESTRICTED: the repo is private and requires a signed
