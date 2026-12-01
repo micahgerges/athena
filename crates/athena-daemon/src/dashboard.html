@@ -6,10 +6,11 @@
 <title>Athena</title>
 <style>
   :root {
-    /* Claude's warm palette: charcoal ground, cream text, coral accent */
-    --bg: #1a1917; --card: #262421; --line: #3a3733; --txt: #e8e6dc;
-    --dim: #9c988e; --accent: #d97757; --green: #79b47a; --amber: #d9a441;
+    /* Claude's palette: warm near-black ground, cream text, coral brand */
+    --bg: #1a1917; --card: #262421; --line: #2e2c29; --txt: #f0eee6;
+    --dim: #a5a198; --accent: #d97757; --green: #79b47a; --amber: #d9a441;
     --red: #d4634f; --blue: #7d9fd4;
+    --hover: rgba(255,255,255,.055);   /* Claude's hover/selection surface */
     --side-w: 188px;   /* draggable sidebar width (persisted) */
   }
   * { box-sizing: border-box; }
@@ -22,7 +23,7 @@
   /* ---------- left sidebar ---------- */
   #sidebar {
     position: fixed; left: 0; top: 0; bottom: 0; width: var(--side-w); z-index: 20;
-    background: #211f1c; border-right: 1px solid var(--line);
+    background: var(--bg); border-right: 1px solid var(--line);
     display: flex; flex-direction: column; padding: 16px 10px;
   }
   /* drag handle on the rail's edge */
@@ -34,46 +35,52 @@
   /* wordmark in the spirit of Claude's logo: a serif (Copernicus when
      installed, Georgia as the universal fallback) */
   .side-title {
+    /* wordmark in the spirit of Claude's logo: coral starburst + serif
+       (Copernicus when installed, Georgia as the universal fallback) */
     font-family: "Copernicus", ui-serif, Georgia, "Times New Roman", serif;
     font-size: 21px; letter-spacing: .3px; font-weight: 600;
     color: var(--accent); padding: 0 8px 16px;
+    display: flex; align-items: center; gap: 9px;
   }
+  .side-title svg { flex: none; }
+  /* Claude's selection style: a subtle rounded surface — text stays cream,
+     no accent color, no left bar */
   .nav-item {
-    display: block; padding: 8px 10px; margin-bottom: 2px; border-radius: 8px;
-    color: var(--dim); font-size: 13px; cursor: pointer; user-select: none;
-    border-left: 2px solid transparent;
+    display: block; padding: 7px 10px; margin: 0 4px; border-radius: 8px;
+    color: var(--dim); font-size: 13.5px; cursor: pointer; user-select: none;
   }
-  .nav-item:hover { color: var(--txt); background: rgba(255,255,255,.04); }
-  .nav-item.active { color: var(--accent); background: var(--card); border-left-color: var(--accent); }
+  .nav-item:hover { color: var(--txt); background: var(--hover); }
+  .nav-item.active { color: var(--txt); background: var(--hover); }
   /* chat sessions, Claude-style: under everything, scrollable */
   .side-sec {
     display: flex; align-items: center; justify-content: space-between;
-    color: var(--dim); font-size: 11px; text-transform: uppercase;
-    letter-spacing: 1px; padding: 14px 8px 6px;
+    color: var(--dim); font-size: 12.5px; font-weight: 500;
+    padding: 14px 12px 6px; margin: 0 4px;
   }
   .side-sec button {
     background: none; border: 1px solid var(--line); color: var(--dim);
     border-radius: 6px; font-size: 12px; line-height: 1; padding: 2px 7px;
     cursor: pointer;
   }
-  .side-sec button:hover { color: var(--accent); border-color: var(--accent); }
+  .side-sec button:hover { color: var(--txt); border-color: var(--dim); }
   #sideChats { flex: 1 1 auto; overflow-y: auto; min-height: 0; margin-right: -4px; }
   #sideChats::-webkit-scrollbar { width: 6px; }
   #sideChats::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
   .chat-item {
-    display: block; padding: 6px 10px; border-radius: 8px; color: var(--dim);
-    font-size: 12px; cursor: pointer; white-space: nowrap; overflow: hidden;
-    text-overflow: ellipsis; border-left: 2px solid transparent; user-select: none;
+    display: block; padding: 6px 10px; margin: 0 4px; border-radius: 8px;
+    color: var(--dim); font-size: 12.5px; cursor: pointer;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    user-select: none;
   }
-  .chat-item:hover { color: var(--txt); background: rgba(255,255,255,.04); }
-  .chat-item.active { color: var(--accent); background: var(--card); border-left-color: var(--accent); }
+  .chat-item:hover { color: var(--txt); background: var(--hover); }
+  .chat-item.active { color: var(--txt); background: var(--hover); }
   .side-foot { margin-top: auto; color: var(--dim); font-size: 10px; padding: 8px; line-height: 1.6; }
   /* ---------- views (one visible at a time) ---------- */
   .view { display: none; }
   .view.active { display: block; }
   header {
-    display: flex; align-items: center; gap: 14px; padding: 14px 20px;
-    border-bottom: 1px solid var(--line); background: #211f1c;
+    display: flex; align-items: center; gap: 14px; padding: 12px 20px;
+    border-bottom: 1px solid var(--line); background: var(--bg);
     position: sticky; top: 0; z-index: 5;
   }
   h1 { font-size: 16px; letter-spacing: 4px; margin: 0; color: var(--accent); font-weight: 700; }
@@ -93,7 +100,7 @@
   .card .v { font-size: 22px; font-weight: 650; margin-top: 4px; font-variant-numeric: tabular-nums; }
   .card .s { color: var(--dim); font-size: 11px; margin-top: 2px; }
   .neg { color: var(--red); } .pos { color: var(--green); }
-  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 2px; color: var(--dim); margin: 22px 0 8px; }
+  h2 { font-size: 13.5px; font-weight: 600; color: var(--dim); margin: 22px 0 8px; }
   .limits { display: flex; flex-wrap: wrap; gap: 8px; }
   .chip { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; color: var(--txt); }
   .chip b { color: var(--accent); font-weight: 650; }
@@ -159,7 +166,12 @@
 <body>
 <nav id="sidebar">
   <div class="side-drag" id="sideDrag" title="drag to resize"></div>
-  <div class="side-title">Athena</div>
+  <div class="side-title">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#d97757"
+         stroke-width="2.3" stroke-linecap="round" aria-hidden="true">
+      <path d="M12 2.5v19M2.5 12h19M5.3 5.3l13.4 13.4M18.7 5.3L5.3 18.7"/>
+    </svg>Athena
+  </div>
   <a class="nav-item" data-view="overview">Overview</a>
   <a class="nav-item" data-view="chart">Chart</a>
   <a class="nav-item" data-view="trading">Trading</a>
@@ -1031,7 +1043,7 @@ function renderSessionList(ss) {
   const box = document.getElementById('sideChats');
   if (!box) return;
   box.innerHTML = ss.length ? ss.map(s =>
-    `<a class="chat-item${s.id === chatSid ? ' active' : ''}" data-sid="${s.id}"` +
+    `<a class="chat-item${s.id === chatSid && currentView === 'chat' ? ' active' : ''}" data-sid="${s.id}"` +
     ` title="${(s.preview || s.id).replace(/"/g, '&quot;')}">` +
     `${(s.preview || 'untitled session').replace(/</g, '&lt;')}</a>`).join('')
     : '<div class="chat-item" style="pointer-events:none;opacity:.6">no sessions yet</div>';
@@ -1263,14 +1275,19 @@ async function act(name) {
 }
 
 // ---------- left-nav view switching (Claude-style rail) ----------
+let currentView = 'overview';
 function showView(v) {
   const valid = ['overview', 'chart', 'trading', 'chat', 'intel', 'activity'];
   if (!valid.includes(v)) v = 'overview';
+  currentView = v;
   localStorage.setItem('athena_view', v);
   document.querySelectorAll('.view').forEach(s =>
     s.classList.toggle('active', s.id === 'view-' + v));
   document.querySelectorAll('.nav-item').forEach(n =>
     n.classList.toggle('active', n.dataset.view === v));
+  // a session only highlights while its OWN view is open — otherwise the
+  // last-visited chat would glow forever (owner's screenshot bug)
+  renderSessionList(sessionsCache);
   if (v === 'chart') {
     // engines were possibly booted into a hidden box — force a re-fit
     try { if (kc) kc.resize(); } catch (e) {}
