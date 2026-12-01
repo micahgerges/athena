@@ -370,6 +370,38 @@ def cmd_selftest(args) -> int:
     check("agent dossier buy/sell", d["buy_sell_ratio"] == 1.5, str(d["buy_sell_ratio"]))
     check("agent dossier safety verdict", d["safety"]["verdict"] == "pass")
 
+    # FOMO-board row: no liq/vol/age of its own — safety's REAL measurements
+    # must fill the dossier (the assessor never sees zeros for a passed coin)
+    board_row = dict(fake_row, liquidity_usd=0.0, vol24_usd=0.0,
+                     pool_created_at=None, fomo_board_rank=1)
+    rep_board = {"verdict": "pass", "failures": [], "results": [
+        {"rule": "min_liquidity_usd", "value": 76000, "status": "pass",
+         "source": "dex", "need": None},
+        {"rule": "min_24h_usd", "value": 350000, "status": "pass",
+         "source": "dex", "need": None},
+        {"rule": "age_min", "value": 2730, "status": "pass",
+         "source": "dex", "need": None},
+    ]}
+    db2 = agent_mod.build_dossier(board_row, rep_board, rules)
+    check("agent board dossier fills from safety",
+          db2["liquidity_usd"] == 76000 and db2["vol24_usd"] == 350000
+          and db2["age_hours"] == 45.5 and db2["vol_over_liq"] == 4.61,
+          str(db2))
+
+    # board-only row (no Gecko merge): gaps must be DECLARED, not zeroed
+    pure_board = dict(fake_row, liquidity_usd=0.0, vol24_usd=0.0, vol6_usd=0.0,
+                      vol1_usd=0.0, pool_created_at=None, fomo_board_rank=4,
+                      buys24=0, sells24=0, traders24=0, chg_h1_pct=0.0)
+    db3 = agent_mod.build_dossier(pure_board, rep_board, rules)
+    check("agent data_gaps declared",
+          db3["data_gaps"] is not None
+          and "buys_sells_traders" in db3["data_gaps"]
+          and "short_window_volume" in db3["data_gaps"]
+          and "age" not in db3["data_gaps"],  # age recovered from safety
+          str(db3["data_gaps"]))
+    check("agent gecko row carries no gaps",
+          d.get("data_gaps") is None, str(d.get("data_gaps")))
+
     with tempfile.TemporaryDirectory() as td:
         cfg0 = agent_mod.load_cfg(pathlib.Path(td))
         check("agent cfg defaults",
@@ -390,6 +422,38 @@ def cmd_selftest(args) -> int:
         check("agent stale lock taken over", lock2 is not None)
         if lock2:
             lock2.unlink()
+
+    # 19b) social layer: pure logic only (network paths are TTL-cached live)
+    from . import social as social_mod
+
+    follows = [
+        {"handle": "hot", "pnl24h": 500, "volume_usd": 1000, "private": False},
+        {"handle": "cold", "pnl24h": -50, "volume_usd": 9e9, "private": False},
+        {"handle": "hidden", "pnl24h": 99, "volume_usd": 1, "private": True},
+    ]
+    top = social_mod.rank_follows(follows, 2)
+    check("social ranks profitable first",
+          top[0] == "hot" and "hidden" not in top, str(top))
+
+    sctx = {"followed": {"mintA": [
+                {"handle": "hot", "status": "open"},
+                {"handle": "cold", "status": "closed",
+                 "closed_at": (dt.datetime.now(dt.timezone.utc)
+                               - dt.timedelta(hours=5)).isoformat()},
+                {"handle": "old", "status": "closed",
+                 "closed_at": (dt.datetime.now(dt.timezone.utc)
+                               - dt.timedelta(days=3)).isoformat()}],
+            "mintB": []},
+            "trending_rank": {"mintA": 3}}
+    sf = social_mod.social_fields("mintA", sctx)
+    check("social follows open/exited fields",
+          sf["followed_open_by"] == ["hot"]
+          and sf["followed_exited_24h_by"] == ["cold"]
+          and sf["fomo_trending_rank"] == 3, str(sf))
+    check("social absent mint neutral",
+          social_mod.social_fields("mintX", sctx) == {
+              "followed_open_by": [], "followed_exited_24h_by": [],
+              "fomo_trending_rank": None})
 
     if failures:
         print(f"selftest: {len(failures)} FAILED ({failures})")

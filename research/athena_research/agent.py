@@ -48,6 +48,16 @@ ASSESS_SYSTEM = (
     "liquidity, healthy buyer/seller distribution, sensible age and momentum "
     "structure, real social presence). WATCH when plausible but unproven. "
     "TAKE only when genuinely compelling.\n\n"
+    "Social evidence in the dossier (the owner's own network): "
+    "`followed_open_by` = traders he follows who HOLD this token right now "
+    "= the strongest corroboration available; `followed_exited_24h_by` = "
+    "they just SOLD it = a serious warning; `fomo_trending_rank` = position "
+    "on FOMO's trending board (low rank = what the crowd trades now). "
+    "Absence of social evidence is neutral, not negative.\n\n"
+    "`data_gaps` lists metrics this dossier genuinely LACKS (board-sourced "
+    "rows have no short-window volume, trade counts, or age) — missing data "
+    "is NOT evidence of wash trading or dead markets; judge only what "
+    "exists.\n\n"
     "size_mult (0.0-1.0) scales the position size the risk gate would grant "
     "— express conviction there; the gate's absolute cap always wins.\n\n"
     'Respond with JSON ONLY: {"verdict": "take|watch|reject", "conviction": '
@@ -138,6 +148,19 @@ def _safety_summary(rep: dict) -> dict:
 
 
 def build_dossier(row: dict, safety_rep: dict, rules: dict) -> dict:
+    # FOMO-board rows carry no liquidity/volume — the safety checklist just
+    # fetched REAL numbers from DexScreener, so reuse them instead of
+    # handing the assessor zeros.
+    if not row.get("liquidity_usd") or not row.get("vol24_usd"):
+        patch = {}
+        for r in safety_rep.get("results", []):
+            if not isinstance(r.get("value"), (int, float)):
+                continue
+            if r["rule"] == "min_liquidity_usd":
+                patch["liquidity_usd"] = float(r["value"])
+            elif r["rule"] == "min_24h_usd":
+                patch["vol24_usd"] = float(r["value"])
+        row = {**row, **patch}
     liq = row["liquidity_usd"] or 0.0
     age_h = None
     if row.get("pool_created_at"):
@@ -148,6 +171,24 @@ def build_dossier(row: dict, safety_rep: dict, rules: dict) -> dict:
                            - created).total_seconds() / 3600.0, 1)
         except ValueError:
             pass
+    if age_h is None:
+        # board rows have no creation timestamp — safety measured minutes
+        for r in safety_rep.get("results", []):
+            if r["rule"] == "age_min" and isinstance(r.get("value"), (int, float)):
+                age_h = round(float(r["value"]) / 60.0, 1)
+                break
+    # board-only rows lack live activity data — say so EXPLICITLY so the
+    # assessor never reads "our missing feed" as "the market is dead"
+    gaps: list[str] = []
+    if row.get("fomo_board_rank") is not None:
+        if not row.get("buys24"):
+            gaps.append("buys_sells_traders")
+        if not row.get("vol1_usd"):
+            gaps.append("short_window_volume")
+        if not row.get("chg_h1_pct"):
+            gaps.append("short_window_price_change")
+        if age_h is None:
+            gaps.append("age")
     return {
         "symbol": row["symbol"],
         "name": row["name"],
@@ -168,6 +209,7 @@ def build_dossier(row: dict, safety_rep: dict, rules: dict) -> dict:
         "traders24": row["traders24"],
         "buy_sell_ratio": (round(row["buys24"] / row["sells24"], 2)
                            if row["sells24"] else None),
+        "data_gaps": gaps or None,
         "safety": _safety_summary(safety_rep),
         "rules_in_effect": {k: rules.get(k) for k in
                             ("liquidity", "volume", "holders", "graduation")},
@@ -252,7 +294,7 @@ def run_once(config_dir: pathlib.Path,
     stats = {"trending": 0, "safe": 0, "vetoed": 0, "assessed": 0,
              "cooldown": 0, "takes": 0, "watches": 0, "rejects": 0}
 
-    from . import safety
+    from . import safety, social
 
     rules = safety.load_rules(config_dir)
     cand_path = data_dir / "copy" / "candidates.jsonl"
@@ -261,10 +303,53 @@ def run_once(config_dir: pathlib.Path,
     cooldown_s = float(cfg.get("assess_cooldown_mins", 360)) * 60.0
     now = time.time()
 
+    # ---- social layer (TTL-cached; his follows + FOMO trending board) ----
+    sctx = social.refresh_context(config_dir, data_dir, cfg)
+    for err in sctx.get("errors", []):
+        events.append(f"SCOUT social degraded: {err}")
+
     candidates: list[dict] = []
+    nets = {n.lower() for n in cfg.get("networks", ["solana"])}
+    # FOMO board FIRST — "what others are trading" is the owner's explicit
+    # ask; their rank is the crowd order. Gecko fills the rest.
+    for t in sctx.get("trending_tokens", []):
+        if not t.get("mint"):
+            continue
+        t_net = social._net_name(t.get("network"))
+        if t_net not in nets:
+            continue  # board spans chains; we trade what we can price
+        candidates.append({
+            "network": t_net,
+            "mint": t["mint"], "symbol": t["symbol"], "name": t["name"],
+            "pool": None, "pool_created_at": None,
+            "price_usd": _f(t.get("price_usd")),
+            "liquidity_usd": 0.0, "fdv_usd": None,
+            "market_cap_usd": _f(t.get("market_cap_usd")) or None,
+            "vol24_usd": 0.0, "vol6_usd": 0.0, "vol1_usd": 0.0,
+            "chg_h24_pct": _f(t.get("change24h")),
+            "chg_h1_pct": 0.0, "buys24": 0, "sells24": 0, "traders24": 0,
+            "fomo_board_rank": t.get("rank"),
+        })
+    seen = {c["mint"] for c in candidates}
     for net in cfg.get("networks", ["solana"]):
         try:
-            candidates.extend(fetch_trending(net, cfg["trend_url"]))
+            for row in fetch_trending(net, cfg["trend_url"]):
+                if row["mint"] not in seen:
+                    seen.add(row["mint"])
+                    candidates.append(row)
+                else:
+                    # board row queued — merge Gecko's live activity metrics
+                    # so the assessor never reads zeros as "wash trading"
+                    for c in candidates:
+                        if c["mint"] != row["mint"]:
+                            continue
+                        for k in ("pool", "pool_created_at", "liquidity_usd",
+                                  "vol24_usd", "vol6_usd", "vol1_usd",
+                                  "chg_h24_pct", "chg_h1_pct", "buys24",
+                                  "sells24", "traders24", "price_usd"):
+                            if not c.get(k) and row.get(k):
+                                c[k] = row[k]
+                        break
         except Exception as e:  # noqa: BLE001
             events.append(f"SCOUT {net} trending fetch failed: {str(e)[:120]}")
     stats["trending"] = len(candidates)
@@ -299,6 +384,7 @@ def run_once(config_dir: pathlib.Path,
             continue
         stats["safe"] += 1
         dossier = build_dossier(row, rep, rules)
+        dossier["social"] = social.social_fields(row["mint"], sctx)
         last = recent.get(row["mint"], 0.0)
         if now - last < cooldown_s:
             stats["cooldown"] += 1

@@ -53,3 +53,20 @@ configs:
     k: 1.0
     position_frac: 0.25
     stop_distance_frac: 0.04
+
+# ---------------------------------------------------------------- memecoin lane
+# The execution bridge (2026-12-01): scout TAKE verdicts become queued
+# entries here — the SAME risk gate approves them (never around it), the LLM's
+# size_mult (0..1) scales the fraction down, bars come from GeckoTerminal
+# hourly candles in bars.db. Exits reuse the dynamic policy; a meme drops out
+# of the universe on exit so re-entry needs a FRESH take.
+meme:
+  max_open: 5              # concurrent memecoin positions (portfolio slots)
+  position_frac: 0.05      # 5% of paper equity per take (× size_mult)
+  stop_distance_frac: 0.20 # gate sizing + live stop: -20% from entry
+  tp: 0.30                 # +30% take-profit
+  trail_activate: 0.25     # trail arms at +25%, gives back 30% of peak
+  trail_pct: 0.30
+  max_hold_h: 72           # disaster backstop (memes die faster than majors)
+  horizon: 12
+  take_ttl_secs: 1800      # a take older than 30m never enters

@@ -84,8 +84,51 @@ daemon heartbeat launches a pass every `interval_secs` in a detached
 thread (it can take a minute; the paper engine never waits on it).
 Single-flight lock prevents double passes. Every candidate lands in
 `data/copy/candidates.jsonl` (append-only dossier + verdict) and SCOUT
-lines hit the journal (dashboard feed). `take` graduates to the
-execution phase (auto paper entry) — that bridge is the next build.
+lines hit the journal (dashboard feed).
+
+### Stage 0a — the social layer (what HIS people are trading)
+
+`social.py` + `config/agent.yaml → fomo:` (fomoapi.io, FOMOAPI_KEY,
+250k free credits/month, everything TTL-cached — failures never block
+the hunt):
+
+- **follows** — `GET /v2/users/princeofegypt/following` (7-day cache):
+  who the owner follows, annotated by FOMO with their pnl24h/volume.
+- **positions** — top-K follows by recent profit (24-h cache): their
+  OPEN coins + 25 recent closes = "what my people hold and just traded".
+- **trending board** — FOMO's trending tokens (6-h cache, ETag → 304
+  pulls are free): "what FOMO users are trading right now". These tokens
+  LEAD the candidate queue; the board spans chains, so non-Solana mints
+  are filtered.
+
+The dossier carries `followed_open_by`, `followed_exited_24h_by`,
+`fomo_trending_rank`, and `data_gaps` (explicit "we lack this metric"
+markers — missing data must never read as wash trading). The assessor
+weighs it all: a followed holder is the strongest corroboration, a
+followed seller is a warning.
+
+### Stage 0b — the execution bridge (takes → positions)
+
+`paper.rs` (`process_takes` → `data/universe.json` → tick):
+
+1. **Queue** — each fresh `assessed_take` (≤ `meme.take_ttl_secs` old,
+   idempotent per mint, capped at `meme.max_open`) becomes a pending
+   event-entry in `data/universe.json`.
+2. **Bars** — GeckoTerminal hourly candles (pool auto-resolved from the
+   mint when the scout row had none) → `bars.db`, refreshed every
+   heartbeat for every tracked meme.
+3. **Fill** — on the next NEW bar, the entry runs the ordinary **risk
+   gate** (never around it): `size_mult` (the assessor's conviction)
+   scales `position_frac` down; the gate can only shrink further.
+4. **Manage** — the standard dynamic exits (stop → tp → trail →
+   signal-flip → 72h backstop + LLM review) and mark-to-market apply
+   unchanged. On exit the meme DROPS from the universe — a re-entry
+   needs a fresh take. Vetoes drop it too.
+5. **Watch it** — `exec`-kind journal events, the `paper.db` position
+   rows, and a chart tab per open trade (mint pairs render from the same
+   `/api/bars` endpoint).
+
+Knobs: `config/paper.yaml → meme:` (max_open, sizing, exits, take TTL).
 
 ## 3. Risk gate — the part that cannot be talked into anything
 

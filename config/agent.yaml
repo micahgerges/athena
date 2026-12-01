@@ -5,3 +5,14 @@ networks: [solana]
 max_scout: 10       # candidates through the safety checklist per pass
 max_assess: 3       # LLM judgments per pass (cost + rate bound)
 assess_cooldown_mins: 360   # never re-judge the same mint sooner than this
+
+# Social layer — what HIS people are trading (fomoapi.io, TTL-cached):
+# follows pulled weekly, positions of the TOP-K most profitable follows
+# daily, FOMO trending board every 6h (ETag → 304 pulls are free).
+fomo:
+  enabled: true
+  handle: princeofegypt
+  positions_top_k: 5
+  follows_ttl_days: 7
+  positions_ttl_hours: 24
+  trending_ttl_hours: 6

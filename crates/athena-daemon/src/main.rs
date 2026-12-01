@@ -307,7 +307,7 @@ fn bench_verdicts(data_dir: &Path) -> serde_json::Value {
 /// its own tab"; the chart follows the book, not a hand-maintained list.
 fn chart_tab_pairs(app: &App) -> Vec<String> {
     let mut pairs: Vec<String> = bars::ChartCfg::load(&app.config_dir).pairs;
-    let pf = paper::PaperFile::load(&app.config_dir);
+    let pf = paper::PaperFile::load_with_universe(&app.config_dir, &app.data_dir);
     for c in &pf.configs {
         if !pairs.contains(&c.pair) {
             pairs.push(c.pair.clone());
@@ -669,7 +669,7 @@ async fn h_producers(State(app): State<Arc<App>>) -> impl IntoResponse {
 // ---------------------------------------------------------------- paper/chat
 
 async fn h_paper(State(app): State<Arc<App>>) -> impl IntoResponse {
-    let pf = paper::PaperFile::load(&app.config_dir);
+    let pf = paper::PaperFile::load_with_universe(&app.config_dir, &app.data_dir);
     Json(paper::status_payload(&app.data_dir, &pf))
 }
 
@@ -823,9 +823,20 @@ async fn run_heartbeat(app: Arc<App>, interval: u64) {
                 .append("heartbeat", "sys", &payload)
                 .map_err(|e| e.to_string())?;
 
-            // paper engine: evaluate on each NEW bar (live feed, simulated fills,
-            // shared kill switch + pause flag with the real system)
-            let pf = paper::PaperFile::load(&a.config_dir);
+            // paper engine: evaluate on each NEW bar (live feed, simulated
+            // fills, shared kill switch + pause flag with the real system).
+            // Execution bridge FIRST: scout takes → queued universe entries,
+            // then Gecko hourly bars for every tracked meme (fresh price),
+            // then the ordinary tick (gate approves/verdicts entries).
+            let pf = paper::PaperFile::load_with_universe(&a.config_dir, &a.data_dir);
+            for ev in paper::process_takes(&a.data_dir, &pf) {
+                println!("[exec] {ev}");
+                let _ = ctx.journal.append("exec", "bridge", &json!({ "event": ev }));
+            }
+            for ev in paper::refresh_meme_bars(&a.data_dir) {
+                println!("[exec] {ev}");
+                let _ = ctx.journal.append("exec", "bridge", &json!({ "event": ev }));
+            }
             if pf.enabled {
                 match RiskConfig::load(&a.config_dir.join("risk.yaml")) {
                     Ok(rc) => match paper::tick(&a.data_dir, &pf, &rc, ctx.state.paused, false) {
@@ -1014,7 +1025,7 @@ fn main() -> Result<()> {
         }
         Cmd::PaperTick { force } => {
             let ctx = load_ctx(&cli.config_dir, &cli.data_dir)?;
-            let pf = paper::PaperFile::load(&cli.config_dir);
+            let pf = paper::PaperFile::load_with_universe(&cli.config_dir, &cli.data_dir);
             if !pf.enabled {
                 println!("paper trading is disabled (config/paper.yaml → enabled: false)");
             }

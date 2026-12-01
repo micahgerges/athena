@@ -256,6 +256,111 @@ pub fn fetch_and_store(data_dir: &Path, pair: &str, interval_min: u32) -> Result
     Ok(n)
 }
 
+// ------------------------------------------------- GeckoTerminal (memecoins)
+
+/// GeckoTerminal OHLCV for a DEX pool → bars. Timeframe/aggregate pairs are
+/// strict on their side: minute (1,5,15,30), hour (1,4,12), day — we map
+/// the engine's hourly requirement to hour+aggregate=1. Hourly candles exist
+/// for a token from its FIRST hour of life.
+pub fn fetch_gecko(network: &str, pool: &str, interval_min: u32, limit: u32) -> Result<Vec<Bar>, String> {
+    let (tf, agg) = if interval_min < 60 {
+        ("minute", interval_min)
+    } else if interval_min < 1440 {
+        ("hour", (interval_min / 60).max(1))
+    } else {
+        ("day", (interval_min / 1440).max(1))
+    };
+    let url = format!(
+        "https://api.geckoterminal.com/api/v2/networks/{network}/pools/{pool}/ohlcv/{tf}?aggregate={agg}&limit={limit}"
+    );
+    let body = ureq::get(&url)
+        .timeout(Duration::from_secs(15))
+        .set("User-Agent", "athena/0.2")
+        .call()
+        .map_err(|e| format!("http: {e}"))?
+        .into_string()
+        .map_err(|e| format!("body: {e}"))?;
+    parse_gecko_ohlcv(&body)
+}
+
+pub fn parse_gecko_ohlcv(body: &str) -> Result<Vec<Bar>, String> {
+    let v: serde_json::Value = serde_json::from_str(body).map_err(|e| format!("json: {e}"))?;
+    let list = v
+        .get("data")
+        .and_then(|d| d.get("attributes"))
+        .and_then(|a| a.get("ohlcv_list"))
+        .and_then(|x| x.as_array())
+        .ok_or_else(|| "no ohlcv_list".to_string())?;
+    let mut bars: Vec<Bar> = list
+        .iter()
+        .filter_map(|row| {
+            let arr = row.as_array()?;
+            if arr.len() < 6 {
+                return None;
+            }
+            Some(Bar {
+                time: arr[0].as_i64()?,
+                open: arr[1].as_f64()?,
+                high: arr[2].as_f64()?,
+                low: arr[3].as_f64()?,
+                close: arr[4].as_f64()?,
+                volume: arr[5].as_f64().unwrap_or(0.0),
+            })
+        })
+        .collect();
+    if bars.is_empty() {
+        return Err("empty ohlcv".into());
+    }
+    bars.sort_by_key(|b| b.time); // API serves newest-first; engine wants ascending
+    Ok(bars)
+}
+
+/// Deepest pool for a token — used when a scout row carried no pool address
+/// (FOMO board rows only have the mint).
+pub fn gecko_pool_for(network: &str, mint: &str) -> Result<String, String> {
+    let url = format!(
+        "https://api.geckoterminal.com/api/v2/networks/{network}/tokens/{mint}/pools?page=1"
+    );
+    let body = ureq::get(&url)
+        .timeout(Duration::from_secs(15))
+        .set("User-Agent", "athena/0.2")
+        .call()
+        .map_err(|e| format!("http: {e}"))?
+        .into_string()
+        .map_err(|e| format!("body: {e}"))?;
+    let v: serde_json::Value = serde_json::from_str(&body).map_err(|e| format!("json: {e}"))?;
+    let pools = v
+        .get("data")
+        .and_then(|d| d.as_array())
+        .ok_or_else(|| "no pools".to_string())?;
+    let mut best: Option<(f64, String)> = None;
+    for p in pools {
+        let id = p.get("id").and_then(|i| i.as_str()).unwrap_or("");
+        let addr = id.split_once('_').map(|(_, a)| a).unwrap_or(id);
+        if addr.is_empty() {
+            continue;
+        }
+        let reserve = p
+            .get("attributes")
+            .and_then(|a| a.get("reserve_in_usd"))
+            .and_then(json_f64)
+            .unwrap_or(0.0);
+        if best.as_ref().map(|(r, _)| reserve > *r).unwrap_or(true) {
+            best = Some((reserve, addr.to_string()));
+        }
+    }
+    best.map(|(_, a)| a).ok_or_else(|| "no pools".into())
+}
+
+/// Fetch → upsert (hourly bars for one memecoin pair).
+pub fn gecko_and_store(data_dir: &Path, pair: &str, network: &str, pool: &str) -> Result<usize, String> {
+    let bars = fetch_gecko(network, pool, 60, 500)?;
+    let n = bars.len();
+    let store = BarStore::open(&data_dir.join("bars.db"))?;
+    store.upsert(pair, 60, &bars)?;
+    Ok(n)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -287,6 +392,21 @@ mod tests {
         assert!(parse_kraken_ohlcv(r#"{"error":["EQuery:Unknown asset pair"],"result":{}}"#).is_err());
         assert!(parse_kraken_ohlcv("not json").is_err());
         assert!(parse_kraken_ohlcv(r#"{"error":[],"result":{"last":1}}"#).is_err());
+    }
+
+    const GECKO: &str = r#"{"data":{"attributes":{"ohlcv_list":[
+        [1764462000, 2.0, 3.0, 1.5, 2.5, 120.5],
+        [1764458400, 1.0, 2.2, 0.9, 2.0, 99.1]
+    ]}}}"#;
+
+    #[test]
+    fn parses_gecko_ohlcv_ascending() {
+        let bars = parse_gecko_ohlcv(GECKO).unwrap();
+        assert_eq!(bars.len(), 2);
+        assert_eq!(bars[0].time, 1764458400); // sorted oldest-first
+        assert_eq!(bars[1].close, 2.5);
+        assert!(parse_gecko_ohlcv("not json").is_err());
+        assert!(parse_gecko_ohlcv(r#"{"data":{"attributes":{}}}"#).is_err());
     }
 
     #[test]

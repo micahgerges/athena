@@ -71,7 +71,12 @@ def fetch_dexscreener(mint: str):
 
 def fetch_rugcheck(mint: str):
     time.sleep(1.1)  # keyless tier: 1 req/s
-    return _get_json(RUGCHECK.format(mint=mint))
+    try:
+        return _get_json(RUGCHECK.format(mint=mint))
+    except Exception:
+        # EVM mints / transient 4xx → None: critical rules become
+        # UNVERIFIED, which fails the checklist (never a silent pass)
+        return None
 
 
 def fetch_pump(mint: str):

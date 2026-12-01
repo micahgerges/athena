@@ -24,7 +24,25 @@ docker compose exec athena python -m athena_research download \
 docker compose exec athena python -m athena_research bench
 docker compose exec athena python -m athena_research sweep   # variant grid
 docker compose exec athena python -m athena_research ledger --tail 20
+docker compose exec athena python -m athena_research scout   # the hunter: SCOUT → RESEARCH → ASSESS
 ```
+
+## Scout & social layer (`agent.py`, `social.py`)
+
+The autonomous hunter (scheduled by the daemon every `agent.yaml`
+`interval_secs`): GeckoTerminal trending ∪ FOMO's trending-tokens board →
+TokenSafety checklist (fails are rejects, never judged) → mimo assesses
+SAFE dossiers (`take|watch|reject` + conviction + size multiplier).
+Verdicts land append-only in `data/copy/candidates.jsonl`; `take`
+verdicts feed the execution bridge (`paper.rs process_takes`).
+
+The **social layer** (`config/agent.yaml → fomo:`) is what the owner
+means by "what others are trading": his fomo.family follows
+(`/v2/users/{handle}/following`), the open positions of his top-K most
+profitable follows, and FOMO's trending board — all TTL-cached with
+explicit `data_gaps` markers so missing feed data never reads as market
+evidence. Budget: follows weekly, positions daily (top-5), board 6-hourly
+with ETag (304 pulls are free). 250k free credits/month, ~50k used.
 
 ## GPU (optional — time-sliced, never co-resident)
 

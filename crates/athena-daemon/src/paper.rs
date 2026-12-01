@@ -13,16 +13,17 @@
 
 use athena_risk::{KillSwitch, RiskConfig, RiskGate, RiskState};
 use athena_core::{AccountState, OrderIntent, Side};
+use crate::bars;
 use chrono::{TimeZone, Utc};
 use rusqlite::{params, Connection};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 // ---------------------------------------------------------------- config
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PaperCfg {
     pub id: String,
     pub pair: String,
@@ -52,6 +53,40 @@ pub struct PaperCfg {
     /// The old fixed hold, DEMOTED to a disaster backstop.
     #[serde(default = "d_max_hold")]
     pub max_hold_h: i64,
+    // ---- scout-born memecoin lane (execution bridge, 2026-12-01) ----
+    /// "major" (default) | "meme" — memes are dropped from the universe on
+    /// exit so re-entry only ever happens on a FRESH take verdict.
+    #[serde(default = "d_kind_major")]
+    pub kind: String,
+    /// "signal" (producer decides entry) | "event" (a scout TAKE queued
+    /// this entry) — event entries run the SAME risk gate, never around it.
+    #[serde(default = "d_entry_signal")]
+    pub entry_mode: String,
+    /// event entries wait here until the gate approves them on the next bar.
+    #[serde(default)]
+    pub pending_entry: bool,
+    /// LLM conviction shaper 0..=1 — scales size DOWN from position_frac;
+    /// the gate's absolute cap still wins (it can only shrink further).
+    #[serde(default = "d_one")]
+    pub size_mult: f64,
+    #[serde(default = "d_net_solana")]
+    pub network: String,
+    /// GeckoTerminal pool address (hourly bars source for memes).
+    #[serde(default)]
+    pub pool: String,
+}
+
+fn d_kind_major() -> String {
+    "major".into()
+}
+fn d_entry_signal() -> String {
+    "signal".into()
+}
+fn d_one() -> f64 {
+    1.0
+}
+fn d_net_solana() -> String {
+    "solana".into()
 }
 
 fn d_producer() -> String {
@@ -79,6 +114,74 @@ fn d_max_hold() -> i64 {
     168
 }
 
+/// Memecoin lane knobs (execution bridge). OWNER-EDITABLE in paper.yaml.
+#[derive(Debug, Clone, Deserialize)]
+pub struct MemeCfg {
+    #[serde(default = "m_max_open")]
+    pub max_open: usize,
+    #[serde(default = "m_frac")]
+    pub position_frac: f64,
+    #[serde(default = "m_stop")]
+    pub stop_distance_frac: f64,
+    #[serde(default = "m_tp")]
+    pub tp: f64,
+    #[serde(default = "m_trail_act")]
+    pub trail_activate: f64,
+    #[serde(default = "m_trail_pct")]
+    pub trail_pct: f64,
+    #[serde(default = "m_hold")]
+    pub max_hold_h: i64,
+    #[serde(default = "m_horizon")]
+    pub horizon: usize,
+    /// a TAKE older than this never enters (cooldown may re-judge it later)
+    #[serde(default = "m_take_ttl")]
+    pub take_ttl_secs: i64,
+}
+
+fn m_max_open() -> usize {
+    5
+}
+fn m_frac() -> f64 {
+    0.05
+}
+fn m_stop() -> f64 {
+    0.20
+}
+fn m_tp() -> f64 {
+    0.30
+}
+fn m_trail_act() -> f64 {
+    0.25
+}
+fn m_trail_pct() -> f64 {
+    0.30
+}
+fn m_hold() -> i64 {
+    72
+}
+fn m_horizon() -> usize {
+    12
+}
+fn m_take_ttl() -> i64 {
+    1800
+}
+
+impl Default for MemeCfg {
+    fn default() -> Self {
+        Self {
+            max_open: m_max_open(),
+            position_frac: m_frac(),
+            stop_distance_frac: m_stop(),
+            tp: m_tp(),
+            trail_activate: m_trail_act(),
+            trail_pct: m_trail_pct(),
+            max_hold_h: m_hold(),
+            horizon: m_horizon(),
+            take_ttl_secs: m_take_ttl(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct PaperFile {
     #[serde(default)]
@@ -95,6 +198,9 @@ pub struct PaperFile {
     pub llm_review: bool,
     #[serde(default)]
     pub configs: Vec<PaperCfg>,
+    /// Memecoin lane (scout takes → gate → Gecko hourly bars).
+    #[serde(default)]
+    pub meme: MemeCfg,
 }
 
 fn d_equity() -> f64 {
@@ -119,8 +225,227 @@ impl PaperFile {
                 slippage_bps: d_slip(),
                 llm_review: false,
                 configs: vec![],
+                meme: MemeCfg::default(),
             })
     }
+
+    /// Static configs + the scout-born memecoin universe (data/universe.json).
+    /// Every tick-path caller uses THIS so meme positions live and die with
+    /// their take verdicts.
+    pub fn load_with_universe(config_dir: &Path, data_dir: &Path) -> Self {
+        let mut pf = Self::load(config_dir);
+        let uni = load_universe(data_dir);
+        for e in uni.entries {
+            if !pf.configs.iter().any(|c| c.id == e.id) {
+                pf.configs.push(e);
+            }
+        }
+        pf
+    }
+}
+
+// ------------------------------------------------------------- universe
+
+/// The execution bridge: scout TAKE verdicts become queued entries here.
+/// `processed` = mint → newest take timestamp already acted on (idempotency
+/// across heartbeats; a FRESH take after an exit may re-enter).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Universe {
+    #[serde(default)]
+    pub entries: Vec<PaperCfg>,
+    #[serde(default)]
+    pub processed: std::collections::HashMap<String, i64>,
+}
+
+fn universe_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("universe.json")
+}
+
+pub fn load_universe(data_dir: &Path) -> Universe {
+    fs::read_to_string(universe_path(data_dir))
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_universe(data_dir: &Path, uni: &Universe) -> Result<(), String> {
+    if let Some(dir) = data_dir.parent() {
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    fs::write(universe_path(data_dir), serde_json::to_string_pretty(uni).unwrap())
+        .map_err(|e| e.to_string())
+}
+
+/// Drop a meme entry (position exited, or the gate vetoed the take).
+pub fn universe_remove(data_dir: &Path, cfg_id: &str) {
+    let mut uni = load_universe(data_dir);
+    let before = uni.entries.len();
+    uni.entries.retain(|e| e.id != cfg_id);
+    if uni.entries.len() != before {
+        let _ = save_universe(data_dir, &uni);
+    }
+}
+
+/// Clear pending after a successful gate-approved entry.
+pub fn universe_entered(data_dir: &Path, cfg_id: &str) {
+    let mut uni = load_universe(data_dir);
+    if let Some(e) = uni.entries.iter_mut().find(|e| e.id == cfg_id) {
+        e.pending_entry = false;
+        let _ = save_universe(data_dir, &uni);
+    }
+}
+
+// ------------------------------------------------------ execution bridge
+
+fn short(pair: &str) -> String {
+    pair.chars().take(8).collect()
+}
+
+/// Scout TAKE verdicts → queued universe entries. Idempotent (processed
+/// map), slot-capped (paper.yaml `meme.max_open`), freshness-bounded
+/// (`meme.take_ttl_secs` — an old take is a take that was never judged
+/// again). The actual fill happens in `tick()` through the ordinary risk
+/// gate: the scout chooses, the gate decides size, nobody bypasses it.
+pub fn process_takes(data_dir: &Path, cfg_file: &PaperFile) -> Vec<String> {
+    let mut events = vec![];
+    if !cfg_file.enabled {
+        return events;
+    }
+    let meme = &cfg_file.meme;
+    let now = Utc::now().timestamp();
+    let mut uni = load_universe(data_dir);
+    let mut changed = false;
+
+    let raw = match fs::read_to_string(data_dir.join("copy").join("candidates.jsonl")) {
+        Ok(r) => r,
+        Err(_) => return events,
+    };
+
+    for line in raw.lines().rev() {
+        let v: serde_json::Value = match serde_json::from_str(line) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        if v.get("status").and_then(|s| s.as_str()) != Some("assessed_take") {
+            continue;
+        }
+        let ts = v.get("ts_unix").and_then(|t| t.as_i64()).unwrap_or(0);
+        if now - ts > meme.take_ttl_secs.max(0) {
+            continue; // stale verdict — cooldown will re-judge if still live
+        }
+        let mint = match v.get("mint").and_then(|m| m.as_str()) {
+            Some(m) => m.to_string(),
+            None => continue,
+        };
+        if uni.processed.get(&mint).copied().unwrap_or(0) >= ts {
+            continue;
+        }
+        let live = uni.entries.iter().filter(|e| e.kind == "meme").count();
+        if live >= meme.max_open {
+            if events.is_empty() {
+                events.push(format!(
+                    "exec_skip meme slots full ({live}/{}) — take held for later",
+                    meme.max_open
+                ));
+            }
+            break; // newest-first: older takes are even less fresh
+        }
+        if uni.entries.iter().any(|e| e.pair == mint) {
+            uni.processed.insert(mint, ts);
+            changed = true;
+            continue;
+        }
+        let sym = v.get("symbol").and_then(|s| s.as_str()).unwrap_or("?").to_string();
+        let size_mult = v
+            .get("assessment")
+            .and_then(|a| a.get("size_mult"))
+            .and_then(|x| x.as_f64())
+            .unwrap_or(0.5)
+            .clamp(0.0, 1.0);
+        let pool = v.get("pool").and_then(|p| p.as_str()).unwrap_or("").to_string();
+        let network = v
+            .get("network")
+            .and_then(|n| n.as_str())
+            .unwrap_or("solana")
+            .to_string();
+        let id = format!("meme-{}", short(&mint));
+        uni.entries.push(PaperCfg {
+            id,
+            pair: mint.clone(),
+            producer: "mom20".into(),
+            gate: String::new(),
+            horizon: meme.horizon,
+            k: 0.0,
+            position_frac: meme.position_frac,
+            stop_distance_frac: meme.stop_distance_frac,
+            tp: meme.tp,
+            trail_activate: meme.trail_activate,
+            trail_pct: meme.trail_pct,
+            signal_flip_exit: true,
+            max_hold_h: meme.max_hold_h,
+            kind: "meme".into(),
+            entry_mode: "event".into(),
+            pending_entry: true,
+            size_mult,
+            network,
+            pool,
+        });
+        uni.processed.insert(mint, ts);
+        changed = true;
+        events.push(format!(
+            "exec_take {sym} queued (size ×{size_mult:.2}, gate decides on next bar)"
+        ));
+    }
+
+    // keep the processed map from growing forever (mint → ts, newest 400)
+    if uni.processed.len() > 500 {
+        let mut v: Vec<(String, i64)> = uni.processed.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        v.sort_by_key(|(_, ts)| -ts);
+        uni.processed = v.into_iter().take(400).collect();
+        changed = true;
+    }
+    if changed {
+        if let Err(e) = save_universe(data_dir, &uni) {
+            events.push(format!("exec universe save failed: {e}"));
+        }
+    }
+    events
+}
+
+/// Gecko hourly bars for every meme in the universe (pending + open) so
+/// tick() always has a fresh price to judge entries/exits against. One call
+/// per entry per heartbeat — bounded by `meme.max_open` (Gecko allows
+/// ~30 req/min). Failures leave the previous bars standing (never a
+/// stale-price FILL: a pending entry without bars is skipped by load_closes).
+pub fn refresh_meme_bars(data_dir: &Path) -> Vec<String> {
+    let mut events = vec![];
+    let mut uni = load_universe(data_dir);
+    let mut changed = false;
+
+    // 1) resolve pools the scout didn't know (FOMO-board rows carry no pool)
+    for e in uni.entries.iter_mut().filter(|e| e.kind == "meme" && e.pool.is_empty()) {
+        match bars::gecko_pool_for(&e.network, &e.pair) {
+            Ok(p) => {
+                e.pool = p;
+                changed = true;
+            }
+            Err(err) => events.push(format!("meme_pool {}: {err}", short(&e.pair))),
+        }
+    }
+    if changed {
+        let _ = save_universe(data_dir, &uni);
+    }
+
+    // 2) refresh the forming hourly candle for each tracked meme
+    for e in uni.entries.iter().filter(|e| e.kind == "meme") {
+        if e.pool.is_empty() {
+            continue;
+        }
+        if let Err(err) = bars::gecko_and_store(data_dir, &e.pair, &e.network, &e.pool) {
+            events.push(format!("meme_bars {}: {err}", short(&e.pair)));
+        }
+    }
+    events
 }
 
 // ---------------------------------------------------------------- store
@@ -190,6 +515,21 @@ impl PaperStore {
 
     pub fn set_last_bar(&self, ms: i64) -> Result<(), String> {
         self.meta_set("last_bar_ms", &ms.to_string())
+    }
+
+    /// PER-CONFIG cursor: mixed feeds (hourly majors + hourly memes whose
+    /// candles arrive at different seconds) must not skip each other's bars
+    /// — the old single global cursor did exactly that when bar timestamps
+    /// were equal. Falls back to the legacy global key once so an upgrade
+    /// never re-evaluates a bar already seen.
+    pub fn last_bar_for(&self, cfg_id: &str) -> Option<i64> {
+        self.meta_get(&format!("last_bar_ms:{cfg_id}"))
+            .and_then(|v| v.parse().ok())
+            .or_else(|| self.last_bar())
+    }
+
+    pub fn set_last_bar_for(&self, cfg_id: &str, ms: i64) -> Result<(), String> {
+        self.meta_set(&format!("last_bar_ms:{cfg_id}"), &ms.to_string())
     }
 
     pub fn equity(&self, fallback: f64) -> f64 {
@@ -636,6 +976,15 @@ fn load_closes(bars_db: &Path, pair: &str) -> Result<Vec<(i64, f64)>, String> {
     Ok(out)
 }
 
+fn fmt_px(px: f64) -> String {
+    // memecoin prices are sub-penny: 2 decimals would print "@ 0.00"
+    if px.abs() > 0.0 && px.abs() < 0.01 {
+        format!("{px:.8}")
+    } else {
+        format!("{px:.2}")
+    }
+}
+
 /// One evaluation pass. `force` evaluates at the newest bar even if already
 /// seen (used by the `paper-tick` CLI for smoke tests).
 pub fn tick(
@@ -663,13 +1012,13 @@ pub fn tick(
         };
         let (newest_ms, _) = *bars.last().unwrap();
         if !force {
-            if let Some(last) = store.last_bar() {
+            if let Some(last) = store.last_bar_for(&cfg.id) {
                 if last >= newest_ms {
                     continue; // no new bar → nothing to evaluate
                 }
             }
         }
-        store.set_last_bar(newest_ms)?;
+        store.set_last_bar_for(&cfg.id, newest_ms)?;
         let closes: Vec<f64> = bars.iter().map(|(_, c)| *c).collect();
         let i = closes.len() - 1;
         let now_close = closes[i];
@@ -706,15 +1055,28 @@ pub fn tick(
                     "paper_close {}: {} qty={:.6} net={:.4} equity={:.2}",
                     cfg.id, ex.reason, pos.qty, net, equity
                 ));
+                if cfg.kind == "meme" {
+                    // out of the universe — a re-entry needs a FRESH take
+                    universe_remove(data_dir, &cfg.id);
+                    events.push(format!("exec_drop {} (closed)", cfg.id));
+                }
                 continue; // one action per cfg per bar
             }
         }
 
-        // ---- entries (signal at the newest CLOSED bar)
+        // ---- entries: producer signal, OR a queued scout TAKE (event mode
+        //      waits on pending_entry; BOTH paths hit the same risk gate)
         if store.position(&cfg.id).is_some() {
             continue;
         }
-        let sig = entry_signal(&closes, i, cfg.horizon, cfg.k, &cfg.producer, &cfg.gate);
+        let sig = if cfg.entry_mode == "event" {
+            if !cfg.pending_entry {
+                continue;
+            }
+            1.0 // the take IS the signal; the gate below is the judge
+        } else {
+            entry_signal(&closes, i, cfg.horizon, cfg.k, &cfg.producer, &cfg.gate)
+        };
         if sig <= 0.0 {
             continue;
         }
@@ -739,7 +1101,7 @@ pub fn tick(
             id: format!("paper-{}-{}", cfg.id, newest_ms),
             pair: cfg.pair.clone(),
             side: Side::Buy,
-            notional: cfg.position_frac * equity,
+            notional: cfg.position_frac * equity * cfg.size_mult.clamp(0.0, 1.0),
             stop_distance_frac: cfg.stop_distance_frac,
             reason: format!("paper {} sig={:.5} k={}", cfg.producer, sig, cfg.k),
             correlation_id: format!("paper:{}", cfg.id),
@@ -749,6 +1111,10 @@ pub fn tick(
         match gate.evaluate(&intent, &paper_state, &acct) {
             athena_risk::RiskVerdict::Veto { reason } => {
                 events.push(format!("paper_veto {}: {reason}", cfg.id));
+                if cfg.entry_mode == "event" {
+                    universe_remove(data_dir, &cfg.id);
+                    events.push(format!("exec_drop {} (gate veto)", cfg.id));
+                }
                 continue;
             }
             athena_risk::RiskVerdict::Reduce(n) if n < risk_cfg.min_order_notional => {
@@ -756,6 +1122,10 @@ pub fn tick(
                     "paper_veto {}: reduced to {n:.2} < min",
                     cfg.id
                 ));
+                if cfg.entry_mode == "event" {
+                    universe_remove(data_dir, &cfg.id);
+                    events.push(format!("exec_drop {} (below min notional)", cfg.id));
+                }
                 continue;
             }
             _ => {}
@@ -776,9 +1146,12 @@ pub fn tick(
             entry_bar_ms: newest_ms,
             notional,
         })?;
+        if cfg.entry_mode == "event" {
+            universe_entered(data_dir, &cfg.id);
+        }
         events.push(format!(
-            "paper_open {}: qty={:.6} @ {:.2} notional={:.2} sig={:.5}",
-            cfg.id, qty, entry_px, notional, sig
+            "paper_open {}: qty={:.6} @ {} notional={:.2} sig={:.5}",
+            cfg.id, qty, fmt_px(entry_px), notional, sig
         ));
     }
     Ok(TickOutcome { evaluated: true, events })
@@ -961,6 +1334,12 @@ mod tests {
             trail_pct: 0.10,
             signal_flip_exit: true,
             max_hold_h: 168,
+            kind: "major".into(),
+            entry_mode: "signal".into(),
+            pending_entry: false,
+            size_mult: 1.0,
+            network: "solana".into(),
+            pool: String::new(),
         }
     }
 
@@ -1033,5 +1412,102 @@ mod tests {
         assert!(parse_exit_verdict("{\"action\":\"hold\",\"reason\":\"fine\"}").is_none());
         assert!(parse_exit_verdict("total garbage no json").is_none());
         assert!(parse_exit_verdict("```json\n{\"action\":\"exit\",\"reason\":\"x\"}\n```").is_some());
+    }
+
+    // ------------------------------------------------------ execution bridge
+
+    #[test]
+    fn universe_roundtrip_and_lifecycle() {
+        let dir = std::env::temp_dir().join(format!(
+            "athena-uni-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let mut uni = load_universe(&dir);
+        assert!(uni.entries.is_empty());
+        uni.entries.push(tcfg());
+        uni.processed.insert("mintA".into(), 1000);
+        save_universe(&dir, &uni).unwrap();
+
+        let back = load_universe(&dir);
+        assert_eq!(back.entries.len(), 1);
+        assert_eq!(back.processed.get("mintA"), Some(&1000));
+
+        universe_entered(&dir, "t");
+        assert!(!load_universe(&dir).entries[0].pending_entry);
+        universe_remove(&dir, "t");
+        assert!(load_universe(&dir).entries.is_empty());
+        assert_eq!(load_universe(&dir).processed.get("mintA"), Some(&1000));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn take_line(mint: &str, sym: &str, ts: i64, size: f64) -> String {
+        serde_json::json!({
+            "status": "assessed_take", "mint": mint, "symbol": sym,
+            "network": "solana", "pool": "POOL123",
+            "ts_unix": ts, "assessment": {"verdict": "take",
+            "conviction": 80, "size_mult": size, "reasons": ["x"]}
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn process_takes_idempotent_fresh_and_slot_capped() {
+        let dir = std::env::temp_dir().join(format!(
+            "athena-takes-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(dir.join("copy")).unwrap();
+        let now = Utc::now().timestamp();
+        let mut lines = vec![
+            take_line("MINT_ONE_AAAAA", "ONE", now, 0.8),
+            take_line("MINT_STALE_BBBB", "STALE", now - 9999, 0.9), // > ttl 1800
+            take_line("MINT_WATCH_CCCC", "WATCH", now, 0.5),        // status below
+        ];
+        lines[2] = lines[2].replace("assessed_take", "assessed_watch");
+        fs::write(dir.join("copy/candidates.jsonl"), lines.join("\n") + "\n").unwrap();
+
+        let pf: PaperFile =
+            serde_yaml::from_str("enabled: true\nmeme:\n  max_open: 1\n  take_ttl_secs: 1800\n")
+                .unwrap();
+
+        let ev1 = process_takes(&dir, &pf);
+        assert_eq!(ev1.len(), 1, "{ev1:?}");
+        assert!(ev1[0].contains("ONE") && ev1[0].contains("×0.80"), "{:?}", ev1[0]);
+        let uni = load_universe(&dir);
+        assert_eq!(uni.entries.len(), 1);
+        assert_eq!(uni.entries[0].kind, "meme");
+        assert_eq!(uni.entries[0].entry_mode, "event");
+        assert!(uni.entries[0].pending_entry);
+        assert_eq!(uni.entries[0].pair, "MINT_ONE_AAAAA");
+        assert_eq!(uni.entries[0].pool, "POOL123");
+        assert!(!uni.processed.contains_key("MINT_STALE_BBBB"), "stale never acts");
+        assert!(!uni.processed.contains_key("MINT_WATCH_CCCC"), "non-take never acts");
+
+        // idempotent: same verdict again → nothing
+        let ev2 = process_takes(&dir, &pf);
+        assert!(ev2.is_empty(), "{ev2:?}");
+        assert_eq!(load_universe(&dir).entries.len(), 1);
+
+        // slot cap: a second fresh take is HELD (not dropped, not entered)
+        fs::write(
+            dir.join("copy/candidates.jsonl"),
+            take_line("MINT_TWO_DDDDDDDD", "TWO", now, 0.7) + "\n",
+        )
+        .unwrap();
+        let ev3 = process_takes(&dir, &pf);
+        assert!(ev3.len() == 1 && ev3[0].contains("slots full"), "{ev3:?}");
+        assert_eq!(load_universe(&dir).entries.len(), 1, "held, not queued");
+
+        // disabled paper → bridge never runs
+        let off: PaperFile = serde_yaml::from_str("enabled: false\n").unwrap();
+        assert!(process_takes(&dir, &off).is_empty());
+        let _ = fs::remove_dir_all(&dir);
     }
 }
