@@ -124,9 +124,21 @@
   }
   .badge { font-size: 11px; color: var(--dim); border: 1px solid var(--line); padding: 2px 8px; border-radius: 999px; }
   .pill {
-    margin-left: auto; font-weight: 700; font-size: 13px; letter-spacing: 1px;
-    padding: 5px 14px; border-radius: 999px; border: 1px solid transparent;
+    font-weight: 700; font-size: 12.5px; letter-spacing: 1px;
+    padding: 4px 12px; border-radius: 999px; border: 1px solid transparent;
   }
+  /* top-bar controls, next to the pill (moved from the Activity view) */
+  .hctl { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+  .hbtn {
+    background: var(--card); border: 1px solid var(--line); color: var(--txt);
+    font-size: 12px; font-weight: 600; font-family: inherit;
+    padding: 4px 10px; border-radius: 8px; cursor: pointer;
+  }
+  .hbtn:hover { background: var(--hover); }
+  .hbtn.warn { color: var(--amber); border-color: rgba(217,164,65,.45); }
+  .hbtn.warn:hover { background: rgba(217,164,65,.10); }
+  .hbtn.danger { color: var(--red); border-color: rgba(229,72,77,.5); background: rgba(229,72,77,.08); }
+  .hbtn.danger:hover { background: rgba(229,72,77,.16); }
   .pill.armed  { background: rgba(63,185,111,.12); color: var(--green); border-color: rgba(63,185,111,.4); }
   .pill.paused { background: rgba(217,164,65,.12);  color: var(--amber); border-color: rgba(217,164,65,.4); }
   .pill.killed { background: rgba(229,72,77,.15);  color: var(--red);   border-color: rgba(229,72,77,.5); animation: blink 1.2s infinite; }
@@ -244,7 +256,14 @@
 <header>
   <span class="badge">M0.5 · paper mode</span>
   <span class="badge" id="notifyBadge">notify: …</span>
-  <span class="pill armed" id="pill">…</span>
+  <div class="hctl">
+    <button class="hbtn warn" onclick="act('pause')">Pause</button>
+    <button class="hbtn" onclick="act('resume')">Resume</button>
+    <button class="hbtn danger" onclick="act('kill')">KILL</button>
+    <button class="hbtn" onclick="act('rearm')">Re-arm</button>
+    <button class="hbtn" onclick="act('notify')">Test alert</button>
+    <span class="pill armed" id="pill">…</span>
+  </div>
 </header>
 <main>
   <section class="view" id="view-overview">
@@ -344,15 +363,6 @@
   </section>
 
   <section class="view" id="view-activity">
-  <h2>Controls</h2>
-  <div class="controls">
-    <button class="warn" onclick="act('pause')">Pause</button>
-    <button onclick="act('resume')">Resume</button>
-    <button class="danger" onclick="act('kill')">KILL</button>
-    <button onclick="act('rearm')">Re-arm</button>
-    <button onclick="act('notify')">Test alert</button>
-  </div>
-
   <h2>Event feed</h2>
   <table>
     <thead><tr><th>time (UTC)</th><th>kind</th><th>correlation</th><th>payload</th></tr></thead>
