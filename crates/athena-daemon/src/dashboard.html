@@ -272,40 +272,76 @@ function setMode(m) {
   applyMode();
 }
 
+let tvScriptPromise = null;
+function ensureTvScript() {
+  // official embeddable widget (its iframe lives on s.tradingview.com/
+  // embedded/ — the plain /widget/ page frame-blocks foreign origins,
+  // which Firefox enforced loudly). Browser-side load only.
+  if (window.TradingView) return Promise.resolve();
+  if (!tvScriptPromise) {
+    tvScriptPromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://s3.tradingview.com/tv.js';
+      s.onload = resolve;
+      s.onerror = () => reject(new Error('tv.js blocked or unreachable'));
+      document.head.appendChild(s);
+    });
+  }
+  return tvScriptPromise;
+}
+
 function applyMode() {
   const isTv = chartMode === 'tv';
   document.getElementById('chart').style.display = isTv ? 'none' : '';
   const tvBox = document.getElementById('tvBox');
   tvBox.style.display = isTv ? 'block' : 'none';
   const note = document.getElementById('chartNote');
-  if (isTv) {
+  if (!isTv) {
+    tvBox.innerHTML = '';
     note.textContent = '';
-    const sym = tvSymbols[curPair];
-    tvBox.innerHTML = '';
-    if (!sym) {
-      // on-chain mints don't exist on any exchange feed TV knows
-      tvBox.innerHTML = `<div style="display:flex;height:100%;align-items:center;justify-content:center;color:#7b8699;font-size:13px;text-align:center;padding:20px;line-height:1.7">
-        TradingView has no symbol for <b style="color:#d6b45c">${labelFor(curPair || '?')}</b> — it is an on-chain mint, not an exchange listing.<br>
-        The self-hosted chart shows its Gecko candles; majors (BTC/ETH) get the full TradingView tools.</div>`;
-      return;
-    }
-    const iframe = document.createElement('iframe');
-    const q = new URLSearchParams({
-      symbol: sym, interval: String(chartInterval), theme: 'dark', style: '1',
-      locale: 'en', timezone: 'Etc/UTC',
-      hide_side_toolbar: '0',   // the drawing tools the owner asked for
-      allow_symbol_change: '0', save_image: '0', withdateranges: '1',
-      hide_top_toolbar: '0', autosize: '1',
-    });
-    iframe.src = 'https://www.tradingview.com/widget/?' + q.toString();
-    iframe.style.cssText = 'width:100%;height:100%;border:0;border-radius:8px';
-    iframe.allow = 'fullscreen';
-    iframe.setAttribute('scrolling', 'no');
-    tvBox.appendChild(iframe);
-  } else {
-    tvBox.innerHTML = '';
     loadBars();
+    return;
   }
+  note.textContent = '';
+  tvBox.innerHTML = '';
+  const sym = tvSymbols[curPair];
+  if (!sym) {
+    // on-chain mints don't exist on any exchange feed TV knows
+    tvBox.innerHTML = `<div style="display:flex;height:100%;align-items:center;justify-content:center;color:#7b8699;font-size:13px;text-align:center;padding:20px;line-height:1.7">
+      TradingView has no symbol for <b style="color:#d6b45c">${labelFor(curPair || '?')}</b> — it is an on-chain mint, not an exchange listing.<br>
+      The self-hosted chart shows its Gecko candles; majors (BTC/ETH) get the full TradingView tools.</div>`;
+    return;
+  }
+  const host = document.createElement('div');
+  host.id = 'tvChart';
+  host.style.cssText = 'width:100%;height:100%';
+  tvBox.appendChild(host);
+  ensureTvScript().then(() => {
+    // the user may have switched tabs/mode while the script loaded
+    if (chartMode !== 'tv' || !document.getElementById('tvChart')) return;
+    new TradingView.widget({
+      container_id: 'tvChart',
+      symbol: sym,
+      interval: String(chartInterval),
+      timezone: 'Etc/UTC',
+      theme: 'dark',
+      style: '1',
+      locale: 'en',
+      autosize: true,
+      hide_side_toolbar: false,  // the drawing tools the owner asked for
+      hide_top_toolbar: false,
+      hide_legend: false,
+      allow_symbol_change: false,
+      save_image: false,
+      withdateranges: true,
+      show_popup_button: false,
+      studies: [],
+    });
+  }).catch(err => {
+    tvBox.innerHTML = `<div style="display:flex;height:100%;align-items:center;justify-content:center;color:#7b8699;font-size:13px;text-align:center;padding:20px;line-height:1.7">
+      TradingView failed to load (${err.message}).<br>
+      The self-hosted chart keeps working — switch the toggle back.</div>`;
+  });
 }
 
 function selectPair(p) {
