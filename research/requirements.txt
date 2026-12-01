@@ -1,4 +1,4 @@
-# Athena research sidecar (M1) — Python where Python earns its place:
+# Athena research package (M1) — Python where Python earns its place:
 # data plane → Parquet, baselines, model inference, validation stats.
 # torch is installed SEPARATELY from the CPU wheel index in the Dockerfile
 # BEFORE this file — chronos must see it preinstalled or pip drags in the

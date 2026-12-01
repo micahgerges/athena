@@ -414,7 +414,8 @@ def run_once(config_dir: pathlib.Path,
         f"SCOUT pass: {stats['trending']} trending · {stats['safe']} safe · "
         f"{stats['vetoed']} safety-vetoed · {stats['assessed']} assessed "
         f"(take {stats['takes']} / watch {stats['watches']} / reject "
-        f"{stats['rejects']}) · {stats['cooldown']} in cooldown")
+        f"{stats['rejects']}) · {sctx.get('follows_count', 0)} follows · "
+        f"{stats['cooldown']} in cooldown")
     return events, stats
 
 

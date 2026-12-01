@@ -1,4 +1,4 @@
-# research/ — Python sidecar (M1)
+# research/ — the science (runs inside the athena container)
 
 Where Python earns its place:
 

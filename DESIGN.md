@@ -210,9 +210,9 @@ it never bypasses sizing. Copy-lag is assumed and modeled — the scorecard uses
 | **M0.5/0.6** ✅ | dashboard, LAN access, Signal notifier (dry-run), TradingView charts | HTTP smoke + DRY_SEND logged |
 | **M1** ✅ (2026-11-30) | data plane (Binance dumps → Parquet), baselines, Kronos+Chronos+LightGBM benched, trial ledger | producer ranking known — **baselines beat all models; nobody survives 30bps at 12h; chronos_flip = DSR leader** |
 | **M2** ✅ (2026-11-30) | cost-aware sweep, walk-forward + PBO + readiness, reflection loop v1 | any combo with positive exp after costs + DSR bar; reflection rules journaled — **verdict: NOT READY (correctly); PBO BTC 0.36/ETH 0.77; reflection live on mimo** |
-| **M3** | paper BTC/ETH, alerts, LLM conversation over journal | readiness score (§7) = PASS |
+| **M3** ✅ (2026-12-01) | paper BTC/ETH + memecoin lane, alerts, LLM conversation over journal, Scout + social layer + execution bridge (paper) | shipped |
 | **M4** | $50 live, majors only | execution-quality gate → owner go/no-go |
-| **M5** | scale stake → memecoin copy-mirroring lane | owner go/no-go |
+| **M5** | scale stake → memecoin copy-mirroring lane (scout lane already paper-trading) | owner go/no-go |
 
 ## 14. Open questions
 
@@ -225,6 +225,6 @@ it never bypasses sizing. Copy-lag is assumed and modeled — the scorecard uses
    to 5m later (owner: "the harness decides dynamically").
 4. Exact fee tiers at onboarding (verify, don't trust docs).
 5. Owner wants the **full TradingView widget embedded** alongside our
-   lightweight-charts panel (future, M3+ dashboard pass) — external script
+   lightweight-charts panel (future dashboard pass) — external script
    from tradingview.com, so decide then: iframe-widget toggle vs staying
    fully self-hosted.

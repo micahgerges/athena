@@ -21,5 +21,6 @@ min_delta_tokens: 1         # ignore dust balance changes
 wallets:
   - label: "princeofegypt"
     address: ""             # ← paste the fomo Solana address here
-    source: "fomo"
     enabled: false          # ← set true once the address is in
+                            # (the social layer already covers his follows
+                            #  via fomoapi — this adds ON-CHAIN delta signals)

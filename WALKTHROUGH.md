@@ -9,7 +9,8 @@ change it. File paths are real — open them alongside this doc.*
 ## 0. The one-paragraph version
 
 Athena is a **harness** (deterministic Rust core) with **pluggable models**
-(Python sidecar) and an **LLM that reasons but never executes**. Models
+(the research package, same container) and an **LLM that reasons but never
+executes**. Models
 produce numbers → code combines them → a pure-math risk gate can veto
 anything → a thin executor places orders (paper today, live only after the
 readiness exam passes). Everything is journaled append-only; the nightly
@@ -21,27 +22,32 @@ walk-forward). State lives in one directory — the whole brain fits on a USB.
 
 ```
                     ┌── DASHBOARD (browser, :7788) ──────────────────┐
-                    │ status · charts · roster · Ask Athena · paper  │
-                    │ controls (token-gated) · event feed            │
+                    │ status · charts (one tab per open trade) ·     │
+                    │ roster · Ask Athena · paper · event feed       │
+                    │ controls (token-gated)                         │
                     └──────────────┬─────────────────────────────────┘
                                    │ HTTP API (axum, Rust daemon)
-┌── RESEARCH SIDECAR (Python, on-demand) ────────────────────────────┐
-│ data plane (Kraken/Binance → Parquet) · baselines · Kronos/Chronos  │
-│ bench/sweep/walkforward/analyze/pbo/readiness · reflect (LLM) ·     │
-│ copy scorecard + memecoin mirror                                    │
-└──────────────────────────┬─────────────────────────────────────────┘
-                           │ shared files: data/*
-┌── DAEMON (Rust, 24/7) ───▼─────────────────────────────────────────┐
-│ heartbeat → journal + paper engine + daily summary                 │
-│ serve → dashboard API + chat (mimo via simurg)                     │
-│ risk gate (pure math) · kill switch · notify (Signal)              │
-│ bars.db (live Kraken feed for charts + paper)                      │
+┌── ATHENA CONTAINER — ONE service (Rust + Python) ─────────────────┐
+│ SCOUT + SCIENCE (Python — scheduled hunter + on-demand runs):     │
+│ hunter: trending → TokenSafety → fomo social → mimo assess →      │
+│ candidates.jsonl → execution bridge                               │
+│ science: data plane (Kraken/Binance → Parquet) · baselines ·      │
+│ bench/sweep/walkforward/analyze/pbo/readiness · reflect (LLM) ·   │
+│ copy scorecard + memecoin mirror                                  │
+│                     │ shares data/* with ▼                        │
+│ DAEMON (Rust, 24/7):                                              │
+│ heartbeat → journal + paper engine + execution bridge (take →     │
+│ risk gate → Gecko hourly bars → dynamic exits) · serve →          │
+│ dashboard API + chat (mimo via simurg) · risk gate (pure math) ·  │
+│ kill switch · notify (Signal) · bars.db (Kraken majors + Gecko    │
+│ memecoins) · Helius wallet poller (watchlist parked)              │
 └────────────────────────────────────────────────────────────────────┘
 ```
 
 **Rule of thumb:** Rust touches money-path state (risk, kill, paper,
-journal). Python does science (data, models, statistics). LLM does
-reasoning (reflection, chat) and can only READ.
+journal). Python does science and hunting (data, models, statistics,
+scout). LLM does reasoning (assessment, reflection, chat) and can only
+READ — its verdicts queue, the gate decides.
 
 ---
 
@@ -172,7 +178,7 @@ hours — §9).
 - Dashboards and chat read these; neither can write to them except through
   their fixed paths.
 
-## 5. Research sidecar — the science (`research/athena_research/`)
+## 5. Research — the science (`research/athena_research/`)
 
 | Module | What it does | Key idea |
 |---|---|---|
@@ -189,18 +195,23 @@ hours — §9).
 | `readiness.py` | DESIGN §7 gates G1–G5 → READY / NOT READY | thresholds hard-coded; the agent cannot move its graduation bar |
 | `reflect.py` | nightly LLM pass: post-mortem + rules + hypotheses | reads-only; hypotheses are `proposed`, never auto-tested |
 | `copy.py` | FomoTop scorecard (trust prior) + memecoin mirror replay | keyless; honors KILL/pause; demo-labeled runs never count as evidence |
+| `safety.py` | TokenSafety checklist (DexScreener + RugCheck + pump) | critical rule with no data = no trade (fails closed) |
+| `agent.py` | the Scout: trending → safety → mimo assess → `candidates.jsonl` | fences: only SAFE dossiers reach the LLM; it judges, the gate sizes |
+| `social.py` | fomo follows + their positions + FOMO trending board | TTL-cached, budget-bounded, `data_gaps` declared explicitly |
 | `walkforward` gates | `none/sma100/sma200/sma4800` | regime filters; both sma200 (8-day!) and sma4800 (200-day) **failed** their declared bars — recorded |
 
 CLI (all): `docker compose exec athena python -m athena_research <cmd>` —
-`selftest · download · bench · sweep · walkforward · analyze · pbo · readiness · reflect · copy · ledger`.
+`selftest · download · bench · sweep · walkforward · analyze · pbo · readiness · reflect · copy · scout · ledger`.
 
 ### Copy intel (from fomotop.money/guide, 2026-10 edition)
 
 Facts that shape the memecoin lane — worth knowing before you suggest changes:
 
 - **FOMO buys are not DEX swaps.** They're signature-based and land on-chain
-  as *airdrop-style transfers* — so the future wallet-watcher must detect
-  that transfer pattern (treat "receive" as buy), not normal DEX buys.
+  as *airdrop-style transfers* — the wallet-watcher detects that transfer
+  pattern via Helius balance-deltas (pattern-proof vs plain transfers);
+  its watchlist (`config/watched_wallets.yaml`) is parked until wallets
+  are resolved, the social layer already covers follows without them.
 - **The real edge is speed**: fill ~1s after the leader, before the app's
   notification wave; it decays within ~60 seconds. Our mirror is a
   *bar-granularity strategy tester* (1-min bars for recent signals), **not**
@@ -240,7 +251,9 @@ Facts that shape the memecoin lane — worth knowing before you suggest changes:
   every entry intent goes through the **real risk gate**; shares the real
   KILL and pause flag (proven: it vetoed entries while the system was
   paused from an old kill test).
-- Current: ETH·mom20·48h·k1 (the survivor) + BTC control; equity
+- Current: 3 major configs (ETH survivor + BTC control + EWMA gate) **plus
+  the memecoin lane** — scout `take` verdicts enter here through the same
+  gate (§2 Stage 0b), Gecko hourly bars, dynamic exits; equity
   `data/paper.db` (positions/trades/meta). Dashboard → Paper trading section.
 - **What makes it graduate to real money:** the readiness score (§5), not
   time, not vibes. Real money = M4, hard-gated.
@@ -297,22 +310,35 @@ Facts that shape the memecoin lane — worth knowing before you suggest changes:
 
 ```
 data/
-├── state.db       journal: every daemon event (append-only, WAL)
-├── ledger.db      trials: every research run incl. failures
-├── bars.db        live Kraken hourly bars (chart + paper feed)
-├── paper.db       paper positions/trades/meta
-├── state.json     pause flag, HWM (risk state)
-├── KILL           kill-switch record (trips survive restart)
-├── bench/         every report ever written (bench/sweep/walkforward/pbo/
-│                  readiness/analyze/mirror + overnight.log)
-├── memory/        reflections/*.json, rules.json (≤10, reinforced),
-│                  hypotheses.jsonl (proposed, never auto-tested)
-├── chat/          chat sessions (jsonl)
-├── copy/          traders.json scorecard, signals.jsonl, mirror reports
-└── notify.log     every alert attempt (send/skip/why)
+├── state.db        journal: every daemon event (append-only, WAL)
+├── ledger.db       trials: every research run incl. failures (runs table)
+├── bars.db         live hourly bars — Kraken majors + Gecko memecoins
+│                   (memecoin pairs keyed by mint)
+├── paper.db        paper positions/trades/meta
+├── universe.json   execution bridge: queued/active scout entries + the
+│                   processed-take map (idempotency)
+├── agent_state.json  scout scheduler (last-run epoch)
+├── state.json      pause flag, HWM (risk state)
+├── KILL            kill-switch record (trips survive restart)
+├── market/         research source Parquet (Binance dumps + Kraken history)
+├── bench/          every report ever written (bench/sweep/walkforward/pbo/
+│                   readiness/analyze/mirror + overnight.log)
+├── memory/         reflections/*.json, rules.json (≤10, reinforced),
+│                   hypotheses.jsonl (proposed, never auto-tested)
+├── chat/           chat sessions (jsonl)
+├── copy/           candidates.jsonl (scout dossiers + verdicts), follows.json,
+│                   follow_positions.json, fomo_trending.json, traders.json
+│                   (scorecard), signals.jsonl, mirror reports
+├── summary.last    daily-summary date flag (flood control)
+└── notify.log      every alert attempt (send/skip/why)
+
+(+ notify.state / notify.live — alert routing flags)
 ```
 
-Backup = this directory + `config/` + git for code. Nothing else matters.
+Backup = this directory + `config/` + git for code — `scripts/backup.sh`
+snapshots EVERY db through sqlite's online-backup API and tars the rest;
+`scripts/restore-drill.sh` proves the restore (integrity + row counts).
+Nothing else matters.
 
 ## 12. How to change things (recipes)
 
@@ -324,20 +350,27 @@ Backup = this directory + `config/` + git for code. Nothing else matters.
 | Feed a strategy/tip | translate to declarative config → registered trial (same gates as everything; failures recorded) |
 | Add a copy signal | append a row to `data/copy/signals.jsonl` (schema in `copy.py`) → `copy --mirror` |
 | Change paper configs | `config/paper.yaml` → heartbeat picks up next bar |
+| Scout / social knobs | `config/agent.yaml` (cadence, max_scout/assess, fomo follows) |
+| Memecoin lane knobs | `config/paper.yaml → meme:` (slots, sizing, exits, take TTL) |
 | Alert routing | `config/notifications.yaml`; kinds table in §9 |
 | Test anything | `selftest` first, then the specific command; everything lands in a ledger |
 
-## 13. Where things stand (as of this doc)
+## 13. Where things stand (as of this doc, 2026-12-01)
 
 - **M0–M3 shipped**: harness, dashboard, charts, Signal, data plane,
   benches, sweep/walkforward/PBO/readiness, reflection loop, chat with
-  tools, paper trading, daily summary, copy v1.
+  tools, paper trading, daily summary, copy v1 — **plus** the memecoin
+  stack: Scout (§2 Stage 0), social layer (§0a), execution bridge (§0b),
+  coin-name labels, single-container deployment.
 - **Best config**: `ETH · mom20 · 48h · k=1.0 · no gate` (+74% pooled over
   5.8y, 8/12 windows) — **NOT READY** (needs 9/12 + DSR 0.95; PBO warns).
 - **Dead ends on record**: regime gates (both), Kronos as signal (features
   only), BTC momentum/EWMA (untradeable after costs), Chronos unflipped.
-- **Next**: memecoin pipeline depth (wallet watcher + real signal feed —
-  needs Helius/fomoapi keys), dashboard refinement, readiness iteration.
+- **Parked**: Helius wallet watchlist (needs resolved addresses — social
+  layer covers follows meanwhile), full TradingView widget (§14 of DESIGN),
+  real-money M4 (gated on readiness PASS).
+- **Next**: readiness iteration via registered trials, memecoin paper
+  evidence accumulation, dashboard refinement.
 
 *Numbers change daily — check `data/bench/` and ask the dashboard chat for
 the current state; this doc explains the machinery, not the score.*

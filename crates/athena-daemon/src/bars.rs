@@ -2,8 +2,8 @@
 //!
 //! Keyless public OHLC (Kraken) → `data/bars.db` (SQLite, upsert-deduped).
 //! The chart reads `/api/bars`; a background loop refreshes every 5 minutes.
-//! M1 moves the canonical store to Parquet + the Python research sidecar —
-//! this stays as the live-serving copy.
+//! Research history lives in Parquet (M1) — this stays as the live-serving
+//! copy; memecoin pairs arrive as GeckoTerminal hourly candles (mint keys).
 
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};

@@ -457,7 +457,7 @@ pub fn refresh_meme_bars(data_dir: &Path) -> Vec<String> {
                 e.pool = p;
                 changed = true;
             }
-            Err(err) => events.push(format!("meme_pool {}: {err}", short(&e.pair))),
+            Err(err) => events.push(format!("meme_pool {}: {err}", tag(e))),
         }
     }
     if changed {
@@ -470,7 +470,7 @@ pub fn refresh_meme_bars(data_dir: &Path) -> Vec<String> {
             continue;
         }
         if let Err(err) = bars::gecko_and_store(data_dir, &e.pair, &e.network, &e.pool) {
-            events.push(format!("meme_bars {}: {err}", short(&e.pair)));
+            events.push(format!("meme_bars {}: {err}", tag(e)));
         }
     }
     events
@@ -539,10 +539,6 @@ impl PaperStore {
 
     pub fn last_bar(&self) -> Option<i64> {
         self.meta_get("last_bar_ms").and_then(|v| v.parse().ok())
-    }
-
-    pub fn set_last_bar(&self, ms: i64) -> Result<(), String> {
-        self.meta_set("last_bar_ms", &ms.to_string())
     }
 
     /// PER-CONFIG cursor: mixed feeds (hourly majors + hourly memes whose
@@ -976,7 +972,6 @@ fn llm_exit_review(
 // ---------------------------------------------------------------- tick
 
 pub struct TickOutcome {
-    pub evaluated: bool,
     pub events: Vec<String>,
 }
 
@@ -1024,7 +1019,7 @@ pub fn tick(
 ) -> Result<TickOutcome, String> {
     let mut events = vec![];
     if !cfg_file.enabled || cfg_file.configs.is_empty() {
-        return Ok(TickOutcome { evaluated: false, events });
+        return Ok(TickOutcome { events });
     }
     let store = PaperStore::open(data_dir)?;
     let kill = KillSwitch::new(data_dir);
@@ -1182,7 +1177,7 @@ pub fn tick(
             tag(cfg), qty, fmt_px(entry_px), notional, sig
         ));
     }
-    Ok(TickOutcome { evaluated: true, events })
+    Ok(TickOutcome { events })
 }
 
 pub fn status_payload(data_dir: &Path, cfg_file: &PaperFile) -> serde_json::Value {
@@ -1236,7 +1231,14 @@ pub fn status_payload(data_dir: &Path, cfg_file: &PaperFile) -> serde_json::Valu
                 })).collect::<Vec<_>>(),
                 "open": open_detail,
                 "recent_trades": s.recent_trades(8),
-                "last_bar": s.last_bar().map(fmt_ms),
+                // newest bar across ALL configs (per-cfg cursors — the old
+                // single global cursor is legacy and no longer advances)
+                "last_bar": cfg_file
+                    .configs
+                    .iter()
+                    .filter_map(|c| s.last_bar_for(&c.id))
+                    .max()
+                    .map(fmt_ms),
             })
         }
     }

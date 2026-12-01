@@ -2,6 +2,5 @@ target/
 .cargo-cache/
 data/
 backups/
-secrets/
 .env
 .git/

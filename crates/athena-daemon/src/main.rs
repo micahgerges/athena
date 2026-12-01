@@ -258,7 +258,7 @@ fn bench_verdicts(data_dir: &Path) -> serde_json::Value {
     let mut readiness = json!({"verdict": Value::Null, "candidate": Value::Null});
     let mut pbo: Vec<serde_json::Value> = Vec::new();
     let d = data_dir.join("bench");
-    let mut newest = |prefix: &str| -> Option<PathBuf> {
+    let newest = |prefix: &str| -> Option<PathBuf> {
         let rd = fs::read_dir(&d).ok()?;
         let mut files: Vec<PathBuf> = rd
             .flatten()

@@ -1,5 +1,6 @@
 # Dashboard chart feed (M0.6): keyless Kraken public OHLC → data/bars.db,
-# refreshed every 5 minutes while `athena serve` runs. M1 moves the
-# canonical store to Parquet + the Python research sidecar.
+# refreshed every 5 minutes while `athena serve` runs. Research history
+# lives in Parquet (M1); this db is the live-serving copy (memecoins add
+# GeckoTerminal hourly candles under their mint).
 interval_minutes: 60
 pairs: ["BTC/USD", "ETH/USD"]

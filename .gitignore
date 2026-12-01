@@ -17,7 +17,7 @@
 .idea/
 .DS_Store
 
-# Python research sidecar
+# Python (research package)
 __pycache__/
 *.pyc
 .venv/

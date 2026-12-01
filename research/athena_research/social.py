@@ -311,7 +311,6 @@ def refresh_context(config_dir: pathlib.Path, data_dir: pathlib.Path,
         except Exception as e:  # noqa: BLE001
             out["errors"].append(f"follows: {str(e)[:80]}")
     out["follows_count"] = len(follows)
-    out["followed_stats"] = follows  # the scout may show them on the feed
     if handle and not follows:
         out["errors"].append(
             "follows: no data yet (fomoapi live lookup busy — keeps retrying "

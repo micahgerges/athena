@@ -589,7 +589,7 @@ def cmd_scout(args) -> int:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="athena_research", description="Athena research sidecar")
+    ap = argparse.ArgumentParser(prog="athena_research", description="Athena research + scout")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("selftest", help="logic checks, no network")

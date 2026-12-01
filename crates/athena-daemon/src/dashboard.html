@@ -512,7 +512,7 @@ async function loadPaper() {
       <div class="card"><div class="k">unrealized</div><div class="v ${unrl < 0 ? 'neg' : (unrl > 0 ? 'pos' : '')}">${num(unrl)}</div><div class="s">open positions, live mark</div></div>
       <div class="card"><div class="k">daily pnl (realized)</div><div class="v ${p.daily_pnl < 0 ? 'neg' : (p.daily_pnl > 0 ? 'pos' : '')}">${num(p.daily_pnl)}</div><div class="s">UTC day</div></div>
       <div class="card"><div class="k">hwm</div><div class="v">${num(p.hwm)}</div></div>
-      <div class="card"><div class="k">open positions</div><div class="v">${openN}</div><div class="s">${(p.configs || []).length} configs · 48h holds</div></div>`;
+      <div class="card"><div class="k">open positions</div><div class="v">${openN}</div><div class="s">${(p.configs || []).length} configs · dynamic exits</div></div>`;
     const now = Date.now();
     document.getElementById('paperOpen').innerHTML = openN
       ? p.open.map(o => {

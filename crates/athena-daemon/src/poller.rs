@@ -32,8 +32,6 @@ pub struct WatchedWallet {
     pub label: String,
     pub address: String,
     #[serde(default)]
-    pub source: String,
-    #[serde(default)]
     pub enabled: bool,
 }
 

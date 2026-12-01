@@ -1,8 +1,9 @@
 #!/bin/sh
-# Athena overnight hypothesis battery (owner request 2026-11-30).
-# Phase 1 (now):  corrected 200-DAY regime-filter trial (sma4800) + H3
-#                 analysis (does sweep DSR predict walk-forward?) + fresh
-#                 PBO + readiness over the enlarged config set.
+# Athena overnight hypothesis battery — REUSABLE PATTERN (owner request
+# 2026-11-30; edit the phase commands per battery, keep the shape).
+# Phase 1 (now):  whatever registered trials the night's hypothesis needs
+#                 (the first run: corrected 200-DAY regime-filter trial
+#                 sma4800 + H3 analysis + fresh PBO + readiness).
 # Phase 2 (08:00 America/New_York): fresh reflection so the morning digest
 #                 includes overnight paper activity; the 09:00 daily summary
 #                 text follows automatically from the daemon.
