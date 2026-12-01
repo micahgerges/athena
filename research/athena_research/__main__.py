@@ -342,6 +342,55 @@ def cmd_selftest(args) -> int:
           safety.evaluate_token("m", {"enabled": False}, fetchers=base, now=now)["verdict"]
           == "disabled")
 
+    # 19) scout agent: JSON extraction, dossier math, disabled config (no network)
+    import os
+    import time
+
+    from . import agent as agent_mod
+
+    nested = '{"verdict": "take", "conviction": 72, "size_mult": 0.6, "reasons": ["a } brace { inside", "b"]}'
+    check("agent extract_json nested braces",
+          agent_mod.extract_json("```json\n" + nested + "\n```")["size_mult"] == 0.6)
+    try:
+        agent_mod.extract_json("no json here")
+        check("agent extract_json rejects junk", False)
+    except ValueError:
+        check("agent extract_json rejects junk", True)
+
+    fake_row = {
+        "network": "solana", "mint": "x", "symbol": "TST", "name": "Test",
+        "pool": "p", "pool_created_at": now.isoformat(), "price_usd": 0.01,
+        "liquidity_usd": 50000.0, "fdv_usd": None, "market_cap_usd": None,
+        "vol24_usd": 200000.0, "vol6_usd": 50000.0, "vol1_usd": 8000.0,
+        "chg_h24_pct": 40.0, "chg_h1_pct": -2.0,
+        "buys24": 900, "sells24": 600, "traders24": 300,
+    }
+    d = agent_mod.build_dossier(fake_row, rep, rules)
+    check("agent dossier vol/liq", d["vol_over_liq"] == 4.0, str(d["vol_over_liq"]))
+    check("agent dossier buy/sell", d["buy_sell_ratio"] == 1.5, str(d["buy_sell_ratio"]))
+    check("agent dossier safety verdict", d["safety"]["verdict"] == "pass")
+
+    with tempfile.TemporaryDirectory() as td:
+        cfg0 = agent_mod.load_cfg(pathlib.Path(td))
+        check("agent cfg defaults",
+              cfg0["enabled"] is True and cfg0["max_assess"] == 3
+              and cfg0["networks"] == ["solana"], str(cfg0))
+        # disabled explicitly → no events, no network, no LLM
+        (pathlib.Path(td) / "agent.yaml").write_text("enabled: false\n")
+        events2, st2 = agent_mod.run_once(pathlib.Path(td), pathlib.Path(td))
+        check("agent honors enabled:false",
+              st2 == {"enabled": False} and events2 == [], f"{st2} {events2}")
+        # single-flight lock: held → skip; stale → take over; released → free
+        lock = agent_mod._acquire_lock(pathlib.Path(td))
+        check("agent lock acquired", lock is not None)
+        check("agent lock blocks second pass",
+              agent_mod._acquire_lock(pathlib.Path(td)) is None)
+        os.utime(lock, (time.time() - 5000, time.time() - 5000))
+        lock2 = agent_mod._acquire_lock(pathlib.Path(td))
+        check("agent stale lock taken over", lock2 is not None)
+        if lock2:
+            lock2.unlink()
+
     if failures:
         print(f"selftest: {len(failures)} FAILED ({failures})")
         return 1
@@ -465,6 +514,16 @@ def cmd_copy(args) -> int:
     return copymod.run(show=args.show)
 
 
+def cmd_scout(args) -> int:
+    """The autonomous hunter: scout trending → safety → LLM assess."""
+    import pathlib
+
+    from . import agent
+
+    return agent.run(pathlib.Path(args.config_dir),
+                     pathlib.Path(args.data_dir))
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="athena_research", description="Athena research sidecar")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -517,6 +576,10 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("analyze", help="registered-hypothesis analyses (sweep DSR vs walkforward)")
 
+    p = sub.add_parser("scout", help="SCOUT trending → RESEARCH (safety) → ASSESS (LLM)")
+    p.add_argument("--config-dir", default="/app/config")
+    p.add_argument("--data-dir", default="/app/data")
+
     p = sub.add_parser("copy", help="FomoTop leaderboard → trader trust scorecard (keyless)")
     p.add_argument("--show", type=int, default=15, help="rows to print")
     p.add_argument("--mirror", action="store_true", help="replay copy signals (offline sim)")
@@ -531,7 +594,8 @@ def main(argv=None) -> int:
            "bench": cmd_bench, "ledger": cmd_ledger, "sweep": cmd_sweep,
            "walkforward": cmd_walkforward, "reflect": cmd_reflect,
            "readiness": cmd_readiness, "pbo": cmd_pbo,
-           "analyze": cmd_analyze, "copy": cmd_copy}[args.cmd](args)
+           "analyze": cmd_analyze, "copy": cmd_copy,
+           "scout": cmd_scout}[args.cmd](args)
     return ret if isinstance(ret, int) else 0
 
 

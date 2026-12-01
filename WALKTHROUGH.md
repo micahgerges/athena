@@ -64,6 +64,29 @@ reasoning (reflection, chat) and can only READ.
    adapters (`config/venues.yaml` is their stub). Only this layer ever
    talks to an exchange.
 
+### Stage 0 — the Scout (autonomous discovery, live since 2026-12-01)
+
+The hunter that finds what to trade, so nobody adds pairs by hand:
+
+- **SCOUT** — GeckoTerminal trending pools (keyless) per network
+  (`config/agent.yaml`: networks, max_scout, max_assess, cooldown).
+- **RESEARCH** — each candidate runs the TokenSafety checklist
+  (`memecoin_rules.yaml`): liquidity/volume/age bands, holder
+  concentration, mint/freeze authority, socials. Failures are recorded
+  as rejects — never judged by the LLM.
+- **ASSESS** — mimo scores SAFE dossiers on a rubric →
+  `take | watch | reject` + conviction + **size multiplier** (0–1; the
+  risk gate's absolute cap always wins). The judgment, not the gate,
+  decides *whether* and *how much*.
+
+Runs: `python -m athena_research scout` (manual) or automatically — the
+daemon heartbeat launches a pass every `interval_secs` in a detached
+thread (it can take a minute; the paper engine never waits on it).
+Single-flight lock prevents double passes. Every candidate lands in
+`data/copy/candidates.jsonl` (append-only dossier + verdict) and SCOUT
+lines hit the journal (dashboard feed). `take` graduates to the
+execution phase (auto paper entry) — that bridge is the next build.
+
 ## 3. Risk gate — the part that cannot be talked into anything
 
 File: `crates/athena-risk/src/lib.rs` (+ `config/risk.yaml`, OWNER-EDITED).

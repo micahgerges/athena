@@ -1,0 +1,7 @@
+# The Scout → Research → Assess agent (the autonomous hunter).
+# Scheduled by the daemon; `python -m athena_research scout` runs one pass.
+enabled: true
+networks: [solana]
+max_scout: 10       # candidates through the safety checklist per pass
+max_assess: 3       # LLM judgments per pass (cost + rate bound)
+assess_cooldown_mins: 360   # never re-judge the same mint sooner than this

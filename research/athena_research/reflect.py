@@ -155,10 +155,9 @@ def parse_response(text: str) -> dict:
     return obj
 
 
-def llm_call(digest: str) -> tuple[dict, str]:
-    """OpenAI-compatible chat call. Returns (parsed, raw_text)."""
-    import requests
-
+def llm_env() -> tuple[str, str, str]:
+    """(base, key, model) from env with root-.env fallback — shared by every
+    LLM caller in the harness (reflection, scout agent, chat daemon)."""
     env = os.environ
     base = env.get("LLM_BASE_URL", "")
     key = env.get("LLM_KEY", "")
@@ -171,35 +170,48 @@ def llm_call(digest: str) -> tuple[dict, str]:
             k, _, v = line.partition("=")
             env.setdefault(k.strip(), v.strip())
         base, key, model = env.get("LLM_BASE_URL", ""), env.get("LLM_KEY", ""), env.get("LLM_MODEL", "")
-    if not (base and key and model):
-        raise SystemExit("LLM not configured: LLM_BASE_URL / _KEY / _MODEL missing")
+    return base, key, model
 
-    body = {
-        "model": model,
-        "temperature": 0.4,
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": digest},
-        ],
-    }
+
+def chat_completion(system: str, user: str, temperature: float = 0.4,
+                    history: list[dict] | None = None) -> str:
+    """One-shot OpenAI-compatible chat completion (no tools). `history` is an
+    optional list of prior {role, content} messages prepended after system."""
+    import requests
+
+    base, key, model = llm_env()
+    if not (base and key and model):
+        raise RuntimeError("LLM not configured: LLM_BASE_URL / _KEY / _MODEL missing")
+    messages = [{"role": "system", "content": system}]
+    if history:
+        messages.extend(history)
+    messages.append({"role": "user", "content": user})
+    resp = requests.post(
+        f"{base.rstrip('/')}/chat/completions",
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        json={"model": model, "temperature": temperature, "messages": messages},
+        timeout=180,
+    )
+    if resp.status_code >= 400:
+        raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
+    content = resp.json()["choices"][0]["message"]["content"] or ""
+    if not content:
+        raise RuntimeError("empty LLM reply")
+    return content
+
+
+def llm_call(digest: str) -> tuple[dict, str]:
+    """OpenAI-compatible chat call. Returns (parsed, raw_text)."""
+    history: list[dict] = []
     last_err = None
-    for attempt in range(2):
-        resp = requests.post(
-            f"{base.rstrip('/')}/chat/completions",
-            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-            json=body,
-            timeout=180,
-        )
-        if resp.status_code >= 400:
-            last_err = f"HTTP {resp.status_code}: {resp.text[:300]}"
-            body["messages"].append({"role": "user", "content": f"Your previous reply failed JSON validation: {last_err}. Output raw JSON only."})
-            continue
-        content = resp.json()["choices"][0]["message"]["content"]
+    for _ in range(2):
         try:
+            content = chat_completion(SYSTEM_PROMPT, digest, 0.4, history=history)
             return parse_response(content), content
-        except ValueError as e:
-            last_err = str(e)
-            body["messages"].append({"role": "user", "content": f"Invalid JSON ({e}). Output raw JSON only, exactly the required shape."})
+        except Exception as e:
+            last_err = str(e)[:400]
+            history.append({"role": "user",
+                            "content": f"Your previous reply failed validation ({last_err}). Output raw JSON only, exactly the required shape."})
     raise RuntimeError(f"LLM failed twice: {last_err}")
 
 

@@ -1,0 +1,232 @@
+//! Scout scheduler: runs `python -m athena_research scout` on an interval in
+//! a DETACHED thread. The hunt (rate-limited safety APIs + up to 3 LLM calls)
+//! can take minutes — it must never stall the heartbeat's paper engine.
+//!
+//! Owner (2026-12-01): the robot hunts for coins itself — this is the hook
+//! that gives the daemon its own researcher.
+
+use athena_journal::Journal;
+use serde::Deserialize;
+use serde_json::json;
+use std::fs;
+use std::io::Read;
+use std::path::Path;
+use std::process::Stdio;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Hard ceiling for one hunt pass — past this the subprocess is killed
+/// (a hung HTTP call must not leak threads forever).
+const RUN_TIMEOUT: Duration = Duration::from_secs(900);
+
+#[derive(Deserialize, Debug)]
+struct AgentCfg {
+    #[serde(default = "enabled_default")]
+    enabled: bool,
+    #[serde(default = "interval_default")]
+    interval_secs: u64,
+}
+
+fn enabled_default() -> bool {
+    true
+}
+fn interval_default() -> u64 {
+    600
+}
+
+fn now_epoch() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn parse_cfg(raw: &str) -> AgentCfg {
+    serde_yaml::from_str(raw).unwrap_or(AgentCfg {
+        enabled: enabled_default(),
+        interval_secs: interval_default(),
+    })
+}
+
+fn load_state(data_dir: &Path) -> u64 {
+    fs::read_to_string(data_dir.join("agent_state.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("last_epoch").and_then(|e| e.as_u64()))
+        .unwrap_or(0)
+}
+
+fn save_state(data_dir: &Path, last: u64) {
+    let _ = fs::write(
+        data_dir.join("agent_state.json"),
+        json!({ "last_epoch": last }).to_string(),
+    );
+}
+
+fn due(now: u64, last: u64, interval: u64) -> bool {
+    now.saturating_sub(last) >= interval.max(60)
+}
+
+/// Heartbeat hook. Returns immediate events only (launch/failure notes) —
+/// the actual SCOUT lines are printed and journaled by the spawned thread.
+pub fn maybe_tick(config_dir: &Path, data_dir: &Path) -> Vec<String> {
+    let cfg = match fs::read_to_string(config_dir.join("agent.yaml")) {
+        Ok(raw) => parse_cfg(&raw),
+        Err(_) => AgentCfg {
+            enabled: enabled_default(),
+            interval_secs: interval_default(),
+        },
+    };
+    if !cfg.enabled {
+        return vec![];
+    }
+    // python-side lock is authoritative — skip spawns while a pass (even a
+    // manual one) is still running; it clears on exit or goes stale past
+    // RUN_TIMEOUT
+    if let Ok(md) = fs::metadata(data_dir.join("copy/.scout.lock")) {
+        let fresh = md
+            .modified()
+            .ok()
+            .and_then(|m| m.elapsed().ok())
+            .map(|d| d.as_secs() < 1000)
+            .unwrap_or(false);
+        if fresh {
+            return vec![];
+        }
+    }
+    let now = now_epoch();
+    if !due(now, load_state(data_dir), cfg.interval_secs) {
+        return vec![];
+    }
+    // mark BEFORE launching: a crash mid-run cannot cause a retry storm
+    save_state(data_dir, now);
+
+    let cd = config_dir.to_path_buf();
+    let dd = data_dir.to_path_buf();
+    std::thread::spawn(move || run_pass(&cd, &dd));
+    vec!["hunt pass launched (scout → safety → LLM assess)".into()]
+}
+
+fn run_pass(config_dir: &Path, data_dir: &Path) {
+    let cmd = std::process::Command::new("python")
+        .args(["-m", "athena_research", "scout"])
+        .args(["--config-dir", &config_dir.display().to_string()])
+        .args(["--data-dir", &data_dir.display().to_string()])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+
+    let mut child = match cmd {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("[scout] spawn failed: {e}");
+            journal_error(data_dir, &format!("spawn failed: {e}"));
+            return;
+        }
+    };
+
+    let deadline = Instant::now() + RUN_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Some(st),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                std::thread::sleep(Duration::from_secs(2));
+            }
+            Err(e) => {
+                eprintln!("[scout] wait error: {e}");
+                break None;
+            }
+        }
+    };
+
+    let mut stdout = String::new();
+    let mut stderr = String::new();
+    if let Some(mut o) = child.stdout.take() {
+        let _ = o.read_to_string(&mut stdout);
+    }
+    if let Some(mut e) = child.stderr.take() {
+        let _ = e.read_to_string(&mut stderr);
+    }
+
+    let ok = status.map(|s| s.success()).unwrap_or(false);
+    if !ok {
+        let tail: String = stderr
+            .lines()
+            .rev()
+            .take(4)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join(" | ");
+        eprintln!("[scout] pass failed: {tail}");
+        journal_error(data_dir, &format!("pass failed: {tail}"));
+    }
+
+    // SCOUT lines → console + journal (the hunt's own narration)
+    let journal = Journal::open(&data_dir.join("state.db"));
+    for line in stdout.lines().filter(|l| l.starts_with("SCOUT")) {
+        println!("[scout] {line}");
+        if let Ok(j) = &journal {
+            let _ = j.append("scout", "agent", &json!({ "event": line }));
+        }
+    }
+    // non-SCOUT python noise stays in the console only
+    for line in stdout.lines().filter(|l| !l.starts_with("SCOUT")) {
+        if !line.trim().is_empty() {
+            println!("[scout:py] {line}");
+        }
+    }
+}
+
+fn journal_error(data_dir: &Path, msg: &str) {
+    if let Ok(j) = Journal::open(&data_dir.join("state.db")) {
+        let _ = j.append("scout_error", "agent", &json!({ "error": msg }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cfg_defaults_when_missing_or_junk() {
+        let c = parse_cfg("");
+        assert!(c.enabled && c.interval_secs == 600);
+        let c = parse_cfg(":::not yaml");
+        assert!(c.enabled && c.interval_secs == 600);
+        let c = parse_cfg("enabled: false\ninterval_secs: 120\n");
+        assert!(!c.enabled && c.interval_secs == 120);
+    }
+
+    #[test]
+    fn due_gating_and_floor() {
+        assert!(due(1000, 0, 600));       // never ran → due
+        assert!(!due(1000, 900, 600));    // 100s ago → not due
+        assert!(due(1000, 300, 600));     // 700s ago → due
+        assert!(!due(1000, 999, 600));    // 1s ago → not due
+        // interval floor: a silly small interval cannot spin the loop
+        assert!(due(1000, 999, 1) == false); // 1s < 60s floor
+        assert!(due(1000, 900, 1));           // 100s ≥ 60s floor
+    }
+
+    #[test]
+    fn state_roundtrip() {
+        let td = std::env::temp_dir().join(format!(
+            "athena-scout-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&td).unwrap();
+        assert_eq!(load_state(&td), 0);
+        save_state(&td, 12345);
+        assert_eq!(load_state(&td), 12345);
+        let _ = fs::remove_dir_all(&td);
+    }
+}

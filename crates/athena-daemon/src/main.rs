@@ -9,6 +9,7 @@ mod chat;
 mod notify;
 mod paper;
 mod poller;
+mod scout;
 mod summary;
 
 use anyhow::{bail, Context, Result};
@@ -301,6 +302,29 @@ fn bench_verdicts(data_dir: &Path) -> serde_json::Value {
     json!({"readiness": readiness, "pbo": pbo})
 }
 
+/// Chart tabs = configured chart pairs ∪ every paper config's pair ∪ every
+/// OPEN position's pair — owner (2026-12-01): "each open trade should be
+/// its own tab"; the chart follows the book, not a hand-maintained list.
+fn chart_tab_pairs(app: &App) -> Vec<String> {
+    let mut pairs: Vec<String> = bars::ChartCfg::load(&app.config_dir).pairs;
+    let pf = paper::PaperFile::load(&app.config_dir);
+    for c in &pf.configs {
+        if !pairs.contains(&c.pair) {
+            pairs.push(c.pair.clone());
+        }
+    }
+    if let Ok(store) = paper::PaperStore::open(&app.data_dir) {
+        for o in store.open_positions() {
+            if let Some(p) = o.get("pair").and_then(|v| v.as_str()) {
+                if !pairs.iter().any(|x| x == p) {
+                    pairs.push(p.to_string());
+                }
+            }
+        }
+    }
+    pairs
+}
+
 async fn h_status(State(app): State<Arc<App>>) -> impl IntoResponse {
     let ctx = match ctx_of(&app) {
         Ok(c) => c,
@@ -326,7 +350,7 @@ async fn h_status(State(app): State<Arc<App>>) -> impl IntoResponse {
         "journal_events": ctx.journal.count().unwrap_or(0),
         "notify": { "enabled": ctx.notify.enabled, "live": notify_live },
         "chart": {
-            "pairs": bars::ChartCfg::load(&app.config_dir).pairs,
+            "pairs": chart_tab_pairs(&app),
             "interval_minutes": bars::ChartCfg::load(&app.config_dir).interval_minutes,
         },
         "verdicts": bench_verdicts(&app.data_dir),
@@ -838,6 +862,13 @@ async fn run_heartbeat(app: Arc<App>, interval: u64) {
             for ev in poller::maybe_tick(&a.config_dir, &a.data_dir) {
                 println!("[poller] {ev}");
                 let _ = ctx.journal.append("copy_signal", "poller", &json!({ "event": ev }));
+            }
+
+            // Scout agent (detached thread — the hunt must never stall this
+            // heartbeat; its SCOUT lines are journaled by the thread itself)
+            for ev in scout::maybe_tick(&a.config_dir, &a.data_dir) {
+                println!("[scout] {ev}");
+                let _ = ctx.journal.append("scout", "agent", &json!({ "event": ev }));
             }
             Ok((killed, paused))
         })
