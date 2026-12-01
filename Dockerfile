@@ -25,7 +25,14 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt
 # Kronos (MIT) cloned; we apply the eval-mode fix in code (upstream #415)
 RUN git clone --depth 1 https://github.com/shiyu-coder/Kronos.git /opt/kronos
 ENV PYTHONPATH=/opt/kronos
-ENV HF_HOME=/app/models/hf
+# HF cache lives on the DATA VOLUME: model weights (Kronos, Laya's
+# ~808MB checkpoint) must survive container recreates
+ENV HF_HOME=/app/data/hf
+# documented guard: transformers probing TF can hang model construction
+ENV USE_TF=0
+# CPU inference lanes: torch/oneDNN saw only half the box by default
+ENV OMP_NUM_THREADS=12
+ENV MKL_NUM_THREADS=12
 
 COPY --from=rust /src/target/release/athena /usr/local/bin/athena
 COPY research/athena_research /app/athena_research

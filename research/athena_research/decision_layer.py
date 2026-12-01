@@ -1,0 +1,276 @@
+"""Decision layer — Laya (the open System-1 decision model) on our states.
+
+Engine: `convaiinnovations/laya` — Apache 2.0, ModernBERT-large (421M),
+the open Jev-class architecture: state + typed questions → calibrated
+answers in ONE forward pass, zero text generation. In-process, CPU,
+~200-450ms warm — the scout's 10-minute cadence doesn't blink, no GPU
+window, no API, no cost (weights persist on the data volume).
+
+Fences (unchanged from the whole stack):
+  - the engine only ever answers FIXED questions with FIXED levels —
+    code aggregates (the strategy lives in this file, not in the model)
+    and the risk gate still decides size and veto
+  - a confidence floor downgrades take → watch (abstain pattern)
+  - every answer is journal-shaped and gradeable by the outcomes tracker
+
+HONEST BASELINE: their own model card says base checkpoints are near-
+chance zero-shot on typed decisions (0.362 vs majority 0.461) and ship
+over-confident (raw ECE 0.466) — so zero-shot on trading states is
+expected to be weak UNTIL we fine-tune + temperature-fit on our
+accumulating labels (verdict outcomes, trade outcomes, walk-forward).
+This module measures that honestly; it does not pretend.
+"""
+from __future__ import annotations
+
+import json
+import pathlib
+import time
+
+# ---- the typed question set (fixed levels = the decision-model contract)
+# All `choice` primitives: their own docs warn noul has label bias (#156)
+# and score is the weakest primitive — both avoided until calibrated.
+MEME_QUESTIONS: dict = {
+    "structure": {
+        "type": "choice",
+        "instructions": "Assess the market structure of this token from the dossier numbers.",
+        "criteria": {
+            "solid": "healthy liquidity vs volume, sensible age, clean holder distribution",
+            "mixed": "adequate but unremarkable on some dimensions",
+            "broken": "washed-out volume, extreme concentration, or degenerate liquidity",
+        },
+    },
+    "momentum": {
+        "type": "choice",
+        "instructions": "What is the momentum state from the 24h/6h/1h price changes?",
+        "criteria": {
+            "building": "price rising or consolidating with volume",
+            "flat": "no clear direction",
+            "decaying": "price falling or volume dying",
+        },
+    },
+    "flow": {
+        "type": "choice",
+        "instructions": "Is the trading flow organic?",
+        "criteria": {
+            "organic": "buy/sell counts consistent with reported volume, real traders",
+            "mixed": "some inconsistencies",
+            "wash_suspect": "volume inconsistent with trade counts or dead short-window activity",
+        },
+    },
+    "social": {
+        "type": "choice",
+        "instructions": "Social evidence from the owner's own network and the trending board.",
+        "criteria": {
+            "corroborated": "traders he follows hold it, or strong trending rank",
+            "neutral": "no social evidence either way",
+            "warning": "followed traders recently exited it",
+        },
+    },
+    "red_flags": {
+        "type": "choice",
+        "instructions": "Any fraud or data red flags in the dossier?",
+        "criteria": {
+            "none": "no red flags in the data",
+            "minor": "small inconsistencies, explainable",
+            "major": "clear wash-trade or rug signals",
+        },
+    },
+    "final_action": {
+        "type": "choice",
+        "instructions": "Should Athena take a paper position in this token now?",
+        "criteria": {
+            "take": "enter a small paper position",
+            "watch": "plausible but unproven — do not enter yet",
+            "reject": "do not trade this token",
+        },
+    },
+    "size_band": {
+        "type": "choice",
+        "instructions": "If taking, how large relative to the normal memecoin size?",
+        "criteria": {
+            "full": "normal size",
+            "half": "half size due to uncertainty",
+            "quarter": "quarter size, strong doubts",
+        },
+    },
+}
+
+SIZE_MAP = {"full": 0.8, "half": 0.5, "quarter": 0.25}
+
+
+def render_state(dossier: dict) -> dict:
+    """Compact decision state — only what the questions ask about.
+
+    The full dossier (rules_in_effect, raw safety dumps, per-rule values)
+    bloated the sequence to ~1k tokens; a 421M fp32 encoder genuinely
+    costs ~10-15s CPU at that length (their193-464ms spec is for short
+    tickets). Scalars + statuses only — the fences live in code anyway.
+    """
+    safety = dossier.get("safety") or {}
+    checks = {k: (v or {}).get("status")
+              for k, v in (safety.get("checks") or {}).items()}
+    return {
+        "symbol": dossier.get("symbol"),
+        "liquidity_usd": dossier.get("liquidity_usd"),
+        "vol24_usd": dossier.get("vol24_usd"),
+        "vol_over_liq": dossier.get("vol_over_liq"),
+        "age_hours": dossier.get("age_hours"),
+        "chg_h24_pct": dossier.get("chg_h24_pct"),
+        "chg_h1_pct": dossier.get("chg_h1_pct"),
+        "buy_sell_ratio": dossier.get("buy_sell_ratio"),
+        "traders24": dossier.get("traders24"),
+        "safety_verdict": safety.get("verdict"),
+        "safety_failures": (safety.get("failures") or [])[:6],
+        "safety_checks": checks,
+        "social": dossier.get("social"),
+        "data_gaps": dossier.get("data_gaps"),
+    }
+
+_agent = None
+
+
+def _get_agent():
+    """Load ONNX first (fp32 graph exported + verified against PyTorch by
+    the official exporter — INT8 was written too but FAILED their own
+    batch-3 verifier, so it is not used), eager as the fallback. Weights
+    persist on the data volume; USE_TF guards a documented import hang."""
+    global _agent
+    if _agent is None:
+        import os
+        os.environ.setdefault("USE_TF", "0")   # documented import-hang guard
+        import laya
+
+        onnx = pathlib.Path("/app/data/laya.onnx")
+        if onnx.exists() and onnx.with_suffix(".onnx.data").exists():
+            try:
+                _agent = laya.load("convaiinnovations/laya",
+                                   backend="onnx", onnx_path=str(onnx))
+                return _agent
+            except Exception as e:  # noqa: BLE001 — fall back, never fail
+                print(f"laya onnx backend unavailable ({e}); eager fallback")
+        _agent = laya.load("convaiinnovations/laya")
+    return _agent
+
+
+def _extract(ans) -> tuple[str, float]:
+    """Schema-tolerant read of one Laya answer → (label, confidence)."""
+    if not isinstance(ans, dict):
+        return str(ans), 0.0
+    label = ans.get("choice")
+    if label is None:
+        label = ans.get("score", ans.get("noul", "?"))
+    conf = ans.get("answer_confidence")
+    if conf is None:
+        conf = ans.get("confidence")
+    if conf is None:
+        probs = ans.get("probabilities") or ans.get("probs") or {}
+        conf = max(probs.values()) if isinstance(probs, dict) and probs else 0.0
+    try:
+        return str(label), float(conf)
+    except (TypeError, ValueError):
+        return str(label), 0.0
+
+
+def ask(state, questions: dict | None = None, agent=None) -> dict:
+    """One forward pass → all answers. Returns raw Laya shape + latency."""
+    agent = agent or _get_agent()
+    t0 = time.perf_counter()
+    res = agent.predict(state, questions or MEME_QUESTIONS)
+    ms = (time.perf_counter() - t0) * 1000.0
+    return {"answers": res.get("answers", {}),
+            "routing": res.get("routing", {}),
+            "ms": round(ms, 1)}
+
+
+def verdict_from(answers: dict, min_conf: float = 0.55) -> dict:
+    """Code-side aggregation — THE STRATEGY LIVES HERE, not in the model:
+    final_action argmax → verdict; red-flag FENCES override the model's
+    own answer (observed live: "red_flags: major (44%)" next to
+    "final_action: take (56%)" — the model contradicts itself, so code
+    decides); confidence floor downgrades take → watch (abstain pattern);
+    size_band → size_mult; reasons are the typed answers themselves
+    (nothing to hallucinate)."""
+    label, conf = _extract(answers.get("final_action"))
+    flags, _ = _extract(answers.get("red_flags"))
+    verdict = label if label in ("take", "watch", "reject") else "watch"
+    # fence 1: red flags beat the model's opinion, always
+    if flags == "major":
+        verdict = "reject"
+    elif flags == "minor" and verdict == "take":
+        verdict = "watch"
+    # fence 2: confidence floor (the abstain pattern)
+    if verdict == "take" and conf < min_conf:
+        verdict = "watch"
+    size_label, _ = _extract(answers.get("size_band"))
+    size_mult = SIZE_MAP.get(size_label, 0.4) if verdict == "take" else 0.0
+    reasons = []
+    for q, a in answers.items():
+        lab, cf = _extract(a)
+        reasons.append(f"{q}: {lab} ({cf:.0%})")
+    return {
+        "verdict": verdict,
+        "conviction": int(round(conf * 100)),
+        "size_mult": round(size_mult, 2),
+        "reasons": reasons,
+    }
+
+
+def run_smoke() -> int:
+    """Ask Laya the REAL question on the NEWEST real dossier from the
+    scout ledger — proves the whole layer end-to-end, honestly timed."""
+    import resource
+
+    cand = pathlib.Path("/app/data/copy/candidates.jsonl")
+    if not cand.exists():
+        print("no candidates.jsonl yet — run a scout pass first")
+        return 1
+    rows = []
+    for line in cand.read_text().splitlines():
+        try:
+            rows.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    # prefer the newest row with a full dossier (safety-passed candidates)
+    chosen = None
+    for r in reversed(rows):
+        d = r.get("dossier")
+        if isinstance(d, dict) and d.get("safety"):
+            chosen = r
+            break
+    if chosen is None:
+        for r in reversed(rows):
+            if isinstance(r.get("dossier"), dict):
+                chosen = r
+                break
+    if chosen is None:
+        print("no dossier rows yet")
+        return 1
+    dossier = chosen["dossier"]
+    state = render_state(dossier)
+    print(f"state: {chosen.get('symbol')} ({chosen.get('mint', '')[:12]}…) "
+          f"· status {chosen.get('status')} · "
+          f"{len(json.dumps(state))} chars compact state")
+
+    t0 = time.perf_counter()
+    agent = _get_agent()
+    load_ms = (time.perf_counter() - t0) * 1000.0
+    print(f"cold load: {load_ms:.0f} ms · agent: {type(agent).__name__}")
+
+    first = ask(state, agent=agent)      # first call (may include warmup)
+    second = ask(state, agent=agent)     # warm latency
+    print(f"latency: first {first['ms']} ms · warm {second['ms']} ms")
+    print(f"routing: {second.get('routing')}")
+
+    answers = second["answers"]
+    for q, a in answers.items():
+        lab, cf = _extract(a)
+        print(f"  {q:14s} → {lab:10s} ({cf:.0%})")
+    v = verdict_from(answers)
+    print(f"AGGREGATED (code): verdict={v['verdict']} conviction="
+          f"{v['conviction']} size_mult={v['size_mult']}")
+    for r in v["reasons"]:
+        print(f"  · {r}")
+
+    rss_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
+    print(f"peak RSS: {rss_mb:.0f} MB")
+    return 0

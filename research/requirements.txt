@@ -12,6 +12,12 @@ scikit-learn>=1.4
 huggingface_hub>=0.24
 tqdm>=4.66
 einops>=0.7
+# Laya — the open (Apache2) System-1 decision model: state + typed
+# questions → calibrated probabilities, one forward pass, local/CPU.
+# [onnx] = their documented CPU-fast path (eager torch ran ~10s/call
+# on this box; ONNX Runtime is the fix). Weights download on first use
+# into HF_HOME (data volume, persisted).
+laya[onnx]>=0.3
 # Amazon's package is `chronos-forecasting` (import name stays `chronos`);
 # the bare `chronos` on PyPI is an unrelated relic capped at 0.3.
 chronos-forecasting>=1.3

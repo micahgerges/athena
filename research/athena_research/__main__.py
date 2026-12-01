@@ -591,6 +591,66 @@ def cmd_selftest(args) -> int:
                        out_dir=pathlib.Path(td))
         check("decision predict roundtrip", 0.0 <= p <= 1.0, str(p))
 
+    # 24) decision layer (Laya): typed question contract + code aggregation
+    from . import decision_layer as dl
+
+    check("laya questions all typed with fixed levels",
+          all(q.get("type") in ("choice", "score", "noul") and q.get("criteria")
+              for q in dl.MEME_QUESTIONS.values()),
+          str(list(dl.MEME_QUESTIONS)))
+    check("laya question set covers the decision",
+          "final_action" in dl.MEME_QUESTIONS
+          and set(dl.MEME_QUESTIONS["final_action"]["criteria"])
+          == {"take", "watch", "reject"}
+          and "size_band" in dl.MEME_QUESTIONS,
+          str(dl.MEME_QUESTIONS.get("final_action")))
+    # confidence floor: a take below the floor must downgrade to watch
+    low = dl.verdict_from({"final_action": {"choice": "take", "confidence": 0.40},
+                           "size_band": {"choice": "full", "confidence": 0.9}},
+                          min_conf=0.55)
+    check("laya floor downgrades low-confidence take",
+          low["verdict"] == "watch" and low["size_mult"] == 0.0,
+          str(low))
+    ok = dl.verdict_from({"final_action": {"choice": "take", "confidence": 0.90},
+                          "size_band": {"choice": "half", "confidence": 0.8}})
+    check("laya confident take keeps size map",
+          ok["verdict"] == "take" and ok["size_mult"] == 0.5
+          and ok["conviction"] == 90 and len(ok["reasons"]) == 2,
+          str(ok))
+    # missing/garbage answers must never produce a take (fail safe)
+    junk = dl.verdict_from({})
+    check("laya empty answers fail safe to watch",
+          junk["verdict"] == "watch" and junk["size_mult"] == 0.0, str(junk))
+    # fences: the model's own incoherence (major flags + take) is overridden
+    vetoed = dl.verdict_from({"final_action": {"choice": "take", "confidence": 0.9},
+                              "red_flags": {"choice": "major", "confidence": 0.8},
+                              "size_band": {"choice": "full", "confidence": 0.9}})
+    check("laya red-flag fence vetoes the model's take",
+          vetoed["verdict"] == "reject" and vetoed["size_mult"] == 0.0,
+          str(vetoed))
+    soften = dl.verdict_from({"final_action": {"choice": "take", "confidence": 0.9},
+                              "red_flags": {"choice": "minor", "confidence": 0.7}})
+    check("laya minor flags downgrade take→watch",
+          soften["verdict"] == "watch" and soften["size_mult"] == 0.0,
+          str(soften))
+    # compact state: scalars + statuses only, no raw dumps (latency lever)
+    st = dl.render_state({
+        "symbol": "X", "liquidity_usd": 5e4, "vol24_usd": 1e5,
+        "vol_over_liq": 2.0, "age_hours": 30.0, "chg_h24_pct": 10.0,
+        "chg_h1_pct": 1.0, "buy_sell_ratio": 1.2, "traders24": 500,
+        "safety": {"verdict": "pass", "failures": ["f1"],
+                   "checks": {"max_top10_pct": {"status": "pass",
+                                                "value": 20.0}}},
+        "social": {"followed_open_by": []}, "data_gaps": None,
+        "rules_in_effect": {"liquidity": {"min_usd": 1000}},
+    })
+    check("laya state is compact scalars",
+          st["safety_checks"]["max_top10_pct"] == "pass"
+          and "rules_in_effect" not in st
+          and "value" not in str(st.get("safety_checks"))
+          and st["safety_failures"] == ["f1"],
+          str(st))
+
     if failures:
         print(f"selftest: {len(failures)} FAILED ({failures})")
         return 1
@@ -738,6 +798,13 @@ def cmd_decision(args) -> int:
     return decision.run(pairs=args.pair or None)
 
 
+def cmd_decide(args) -> int:
+    """Run Laya (open System-1 decision model) on the newest real dossier."""
+    from . import decision_layer
+
+    return decision_layer.run_smoke()
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="athena_research", description="Athena research + scout")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -802,6 +869,9 @@ def main(argv=None) -> int:
     p.add_argument("--pair", action="append", default=None,
                    help="default: BTC/USDT + ETH/USDT from the data plane")
 
+    sub.add_parser("decide",
+                   help="run Laya (open System-1 decision model) on the newest real dossier")
+
     p = sub.add_parser("copy", help="FomoTop leaderboard → trader trust scorecard (keyless)")
     p.add_argument("--show", type=int, default=15, help="rows to print")
     p.add_argument("--mirror", action="store_true", help="replay copy signals (offline sim)")
@@ -818,7 +888,7 @@ def main(argv=None) -> int:
            "readiness": cmd_readiness, "pbo": cmd_pbo,
            "analyze": cmd_analyze, "copy": cmd_copy,
            "scout": cmd_scout, "outcomes": cmd_outcomes,
-           "decision": cmd_decision}[args.cmd](args)
+           "decision": cmd_decision, "decide": cmd_decide}[args.cmd](args)
     return ret if isinstance(ret, int) else 0
 
 
