@@ -9,19 +9,27 @@
     --bg: #0b0e14; --card: #131722; --line: #232a38; --txt: #d7dde8;
     --dim: #7b8699; --gold: #e8b64c; --green: #3fb96f; --amber: #d9a441;
     --red: #e5484d; --blue: #5b9dff;
+    --side-w: 188px;   /* draggable sidebar width (persisted) */
   }
   * { box-sizing: border-box; }
   body {
     margin: 0; background: var(--bg); color: var(--txt);
     font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-    padding-left: 188px;   /* left nav rail (Claude-style) */
+    padding-left: var(--side-w);   /* left nav rail (Claude-style) */
   }
+  body.dragging { user-select: none; cursor: col-resize; }
   /* ---------- left sidebar ---------- */
   #sidebar {
-    position: fixed; left: 0; top: 0; bottom: 0; width: 188px; z-index: 20;
+    position: fixed; left: 0; top: 0; bottom: 0; width: var(--side-w); z-index: 20;
     background: #0e1219; border-right: 1px solid var(--line);
     display: flex; flex-direction: column; padding: 16px 10px;
   }
+  /* drag handle on the rail's edge */
+  .side-drag {
+    position: fixed; left: calc(var(--side-w) - 4px); top: 0; bottom: 0;
+    width: 8px; cursor: col-resize; z-index: 21;
+  }
+  .side-drag:hover { background: rgba(232,182,76,.25); }
   .side-title { font-size: 15px; letter-spacing: 4px; color: var(--gold); font-weight: 700; padding: 0 8px 16px; }
   .nav-item {
     display: block; padding: 8px 10px; margin-bottom: 2px; border-radius: 8px;
@@ -30,6 +38,28 @@
   }
   .nav-item:hover { color: var(--txt); background: rgba(255,255,255,.04); }
   .nav-item.active { color: var(--gold); background: var(--card); border-left-color: var(--gold); }
+  /* chat sessions, Claude-style: under everything, scrollable */
+  .side-sec {
+    display: flex; align-items: center; justify-content: space-between;
+    color: var(--dim); font-size: 11px; text-transform: uppercase;
+    letter-spacing: 1px; padding: 14px 8px 6px;
+  }
+  .side-sec button {
+    background: none; border: 1px solid var(--line); color: var(--dim);
+    border-radius: 6px; font-size: 12px; line-height: 1; padding: 2px 7px;
+    cursor: pointer;
+  }
+  .side-sec button:hover { color: var(--gold); border-color: var(--gold); }
+  #sideChats { flex: 1 1 auto; overflow-y: auto; min-height: 0; margin-right: -4px; }
+  #sideChats::-webkit-scrollbar { width: 6px; }
+  #sideChats::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
+  .chat-item {
+    display: block; padding: 6px 10px; border-radius: 8px; color: var(--dim);
+    font-size: 12px; cursor: pointer; white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; border-left: 2px solid transparent; user-select: none;
+  }
+  .chat-item:hover { color: var(--txt); background: rgba(255,255,255,.04); }
+  .chat-item.active { color: var(--gold); background: var(--card); border-left-color: var(--gold); }
   .side-foot { margin-top: auto; color: var(--dim); font-size: 10px; padding: 8px; line-height: 1.6; }
   /* ---------- views (one visible at a time) ---------- */
   .view { display: none; }
@@ -121,6 +151,7 @@
 </head>
 <body>
 <nav id="sidebar">
+  <div class="side-drag" id="sideDrag" title="drag to resize"></div>
   <div class="side-title">ATHENA</div>
   <a class="nav-item" data-view="overview">Overview</a>
   <a class="nav-item" data-view="chart">Chart</a>
@@ -128,6 +159,10 @@
   <a class="nav-item" data-view="chat">Ask Athena</a>
   <a class="nav-item" data-view="intel">Intel</a>
   <a class="nav-item" data-view="activity">Activity</a>
+  <div class="side-sec">Chats
+    <button onclick="newChat();showView('chat')" title="New chat">＋</button>
+  </div>
+  <div id="sideChats"><div class="chat-item" style="pointer-events:none;opacity:.6">loading…</div></div>
   <div class="side-foot">models propose<br>code decides<br>the LLM never executes</div>
 </nav>
 <header>
@@ -984,9 +1019,28 @@ function renderMsgs(msgs) {
   }
   msgs.forEach(m => bubble(m.role === 'user' ? 'user' : 'assistant', m.content));
 }
+let sessionsCache = [];
+function renderSessionList(ss) {
+  const box = document.getElementById('sideChats');
+  if (!box) return;
+  box.innerHTML = ss.length ? ss.map(s =>
+    `<a class="chat-item${s.id === chatSid ? ' active' : ''}" data-sid="${s.id}"` +
+    ` title="${(s.preview || s.id).replace(/"/g, '&quot;')}">` +
+    `${(s.preview || 'untitled session').replace(/</g, '&lt;')}</a>`).join('')
+    : '<div class="chat-item" style="pointer-events:none;opacity:.6">no sessions yet</div>';
+  box.querySelectorAll('.chat-item[data-sid]').forEach(el => {
+    el.addEventListener('click', () => {
+      loadChat(el.dataset.sid);
+      showView('chat');
+    });
+  });
+}
+
 async function refreshSessions() {
   try {
     const ss = await api('/api/chat/sessions');
+    sessionsCache = ss;
+    renderSessionList(ss);
     const sel = document.getElementById('chatSel');
     sel.innerHTML = '<option value="">— new —</option>' + ss.map(s =>
       `<option value="${s.id}">${(s.updated || '').slice(5, 16)} · ${(s.preview || s.id).replace(/</g, '&lt;')}</option>`).join('');
@@ -996,6 +1050,7 @@ async function refreshSessions() {
 async function loadChat(sid) {
   chatSid = sid;
   localStorage.setItem('athena_chat_sid', sid);
+  renderSessionList(sessionsCache);   // active highlight follows
   try {
     const msgs = await api('/api/chat/messages?id=' + encodeURIComponent(sid));
     renderMsgs(msgs);
@@ -1005,6 +1060,7 @@ function newChat() {
   chatSid = '';
   localStorage.removeItem('athena_chat_sid');
   document.getElementById('chatSel').value = '';
+  renderSessionList(sessionsCache);   // active highlight follows
   renderMsgs([]);
   document.getElementById('chatIn').focus();
 }
@@ -1212,6 +1268,37 @@ document.querySelectorAll('.nav-item').forEach(n => {
   n.addEventListener('click', () => showView(n.dataset.view));
 });
 showView(localStorage.getItem('athena_view') || 'overview');
+
+// ---------- resizable rail (drag the edge; width persists) ----------
+(function initSideResize() {
+  const saved = Number(localStorage.getItem('athena_side_w'));
+  if (saved >= 150 && saved <= 420) {
+    document.documentElement.style.setProperty('--side-w', saved + 'px');
+  }
+  const handle = document.getElementById('sideDrag');
+  if (!handle) return;
+  let dragging = false;
+  handle.addEventListener('mousedown', e => {
+    e.preventDefault();
+    dragging = true;
+    document.body.classList.add('dragging');
+  });
+  document.addEventListener('mousemove', e => {
+    if (!dragging) return;
+    const w = Math.min(420, Math.max(150, e.clientX));
+    document.documentElement.style.setProperty('--side-w', w + 'px');
+    try { if (kc) kc.resize(); } catch (err) {}   // tools chart re-fits live
+  });
+  document.addEventListener('mouseup', () => {
+    if (!dragging) return;
+    dragging = false;
+    document.body.classList.remove('dragging');
+    const w = parseInt(getComputedStyle(document.documentElement)
+      .getPropertyValue('--side-w'), 10) || 188;
+    localStorage.setItem('athena_side_w', String(w));
+    try { if (kc) kc.resize(); } catch (err) {}
+  });
+})();
 
 initChart();
 refresh();
