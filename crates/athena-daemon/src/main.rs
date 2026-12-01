@@ -305,12 +305,18 @@ fn bench_verdicts(data_dir: &Path) -> serde_json::Value {
 /// Chart tabs = configured chart pairs ∪ every paper config's pair ∪ every
 /// OPEN position's pair — owner (2026-12-01): "each open trade should be
 /// its own tab"; the chart follows the book, not a hand-maintained list.
-fn chart_tab_pairs(app: &App) -> Vec<String> {
+/// Returns (pairs, pair_labels) — labels map mint → coin name ("Huss")
+/// so the UI shows names, not base58.
+fn chart_tab_pairs(app: &App) -> (Vec<String>, serde_json::Map<String, Value>) {
     let mut pairs: Vec<String> = bars::ChartCfg::load(&app.config_dir).pairs;
+    let mut labels = serde_json::Map::new();
     let pf = paper::PaperFile::load_with_universe(&app.config_dir, &app.data_dir);
     for c in &pf.configs {
         if !pairs.contains(&c.pair) {
             pairs.push(c.pair.clone());
+        }
+        if !c.label.is_empty() {
+            labels.insert(c.pair.clone(), Value::String(c.label.clone()));
         }
     }
     if let Ok(store) = paper::PaperStore::open(&app.data_dir) {
@@ -322,7 +328,7 @@ fn chart_tab_pairs(app: &App) -> Vec<String> {
             }
         }
     }
-    pairs
+    (pairs, labels)
 }
 
 async fn h_status(State(app): State<Arc<App>>) -> impl IntoResponse {
@@ -331,6 +337,7 @@ async fn h_status(State(app): State<Arc<App>>) -> impl IntoResponse {
         Err(e) => return e.into_response(),
     };
     let notify_live = Path::new(&ctx.notify.live_path).exists();
+    let (pairs, pair_labels) = chart_tab_pairs(&app);
     let body = json!({
         "ts": Utc::now().to_rfc3339(),
         "kill": ctx.kill.tripped(),
@@ -350,7 +357,8 @@ async fn h_status(State(app): State<Arc<App>>) -> impl IntoResponse {
         "journal_events": ctx.journal.count().unwrap_or(0),
         "notify": { "enabled": ctx.notify.enabled, "live": notify_live },
         "chart": {
-            "pairs": chart_tab_pairs(&app),
+            "pairs": pairs,
+            "pair_labels": pair_labels,
             "interval_minutes": bars::ChartCfg::load(&app.config_dir).interval_minutes,
         },
         "verdicts": bench_verdicts(&app.data_dir),

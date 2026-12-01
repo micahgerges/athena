@@ -74,6 +74,10 @@ pub struct PaperCfg {
     /// GeckoTerminal pool address (hourly bars source for memes).
     #[serde(default)]
     pub pool: String,
+    /// Human name for the UI and journal ("Huss") — memes get it from the
+    /// take row; empty = callers fall back to id/pair.
+    #[serde(default)]
+    pub label: String,
 }
 
 fn d_kind_major() -> String {
@@ -301,6 +305,16 @@ fn short(pair: &str) -> String {
     pair.chars().take(8).collect()
 }
 
+/// Journal-visible identity: cfg id + human label when we have one
+/// (`meme-CUg7AzWL(Huss)` — the mint stays for debugging, the name reads).
+fn tag(cfg: &PaperCfg) -> String {
+    if cfg.label.is_empty() {
+        cfg.id.clone()
+    } else {
+        format!("{}({})", cfg.id, cfg.label)
+    }
+}
+
 /// Scout TAKE verdicts → queued universe entries. Idempotent (processed
 /// map), slot-capped (paper.yaml `meme.max_open`), freshness-bounded
 /// (`meme.take_ttl_secs` — an old take is a take that was never judged
@@ -330,13 +344,32 @@ pub fn process_takes(data_dir: &Path, cfg_file: &PaperFile) -> Vec<String> {
             continue;
         }
         let ts = v.get("ts_unix").and_then(|t| t.as_i64()).unwrap_or(0);
-        if now - ts > meme.take_ttl_secs.max(0) {
-            continue; // stale verdict — cooldown will re-judge if still live
-        }
         let mint = match v.get("mint").and_then(|m| m.as_str()) {
             Some(m) => m.to_string(),
             None => continue,
         };
+        let sym = v.get("symbol").and_then(|s| s.as_str()).unwrap_or("?").to_string();
+
+        // already-tracked mint: UI identity backfill (freshness-INdependent
+        // — a stale take still knows the coin's name) + idempotency record
+        if uni.entries.iter().any(|e| e.pair == mint) {
+            if let Some(e) = uni.entries.iter_mut().find(|e| e.pair == mint) {
+                if e.label.is_empty() && sym != "?" {
+                    e.label = sym;
+                    changed = true;
+                }
+            }
+            let cur = uni.processed.get(&mint).copied().unwrap_or(0);
+            if ts > cur {
+                uni.processed.insert(mint, ts);
+                changed = true;
+            }
+            continue;
+        }
+
+        if now - ts > meme.take_ttl_secs.max(0) {
+            continue; // stale verdict — cooldown will re-judge if still live
+        }
         if uni.processed.get(&mint).copied().unwrap_or(0) >= ts {
             continue;
         }
@@ -350,12 +383,6 @@ pub fn process_takes(data_dir: &Path, cfg_file: &PaperFile) -> Vec<String> {
             }
             break; // newest-first: older takes are even less fresh
         }
-        if uni.entries.iter().any(|e| e.pair == mint) {
-            uni.processed.insert(mint, ts);
-            changed = true;
-            continue;
-        }
-        let sym = v.get("symbol").and_then(|s| s.as_str()).unwrap_or("?").to_string();
         let size_mult = v
             .get("assessment")
             .and_then(|a| a.get("size_mult"))
@@ -389,6 +416,7 @@ pub fn process_takes(data_dir: &Path, cfg_file: &PaperFile) -> Vec<String> {
             size_mult,
             network,
             pool,
+            label: if sym == "?" { String::new() } else { sym.clone() },
         });
         uni.processed.insert(mint, ts);
         changed = true;
@@ -1006,7 +1034,7 @@ pub fn tick(
         let bars = match load_closes(&data_dir.join("bars.db"), &cfg.pair) {
             Ok(b) => b,
             Err(e) => {
-                events.push(format!("{}: SKIP ({e})", cfg.id));
+                events.push(format!("{}: SKIP ({e})", tag(cfg)));
                 continue;
             }
         };
@@ -1053,12 +1081,12 @@ pub fn tick(
                 )?;
                 events.push(format!(
                     "paper_close {}: {} qty={:.6} net={:.4} equity={:.2}",
-                    cfg.id, ex.reason, pos.qty, net, equity
+                    tag(cfg), ex.reason, pos.qty, net, equity
                 ));
                 if cfg.kind == "meme" {
                     // out of the universe — a re-entry needs a FRESH take
                     universe_remove(data_dir, &cfg.id);
-                    events.push(format!("exec_drop {} (closed)", cfg.id));
+                    events.push(format!("exec_drop {} (closed)", tag(cfg)));
                 }
                 continue; // one action per cfg per bar
             }
@@ -1110,21 +1138,21 @@ pub fn tick(
         let gate = RiskGate::new(risk_cfg, &kill);
         match gate.evaluate(&intent, &paper_state, &acct) {
             athena_risk::RiskVerdict::Veto { reason } => {
-                events.push(format!("paper_veto {}: {reason}", cfg.id));
+                events.push(format!("paper_veto {}: {reason}", tag(cfg)));
                 if cfg.entry_mode == "event" {
                     universe_remove(data_dir, &cfg.id);
-                    events.push(format!("exec_drop {} (gate veto)", cfg.id));
+                    events.push(format!("exec_drop {} (gate veto)", tag(cfg)));
                 }
                 continue;
             }
             athena_risk::RiskVerdict::Reduce(n) if n < risk_cfg.min_order_notional => {
                 events.push(format!(
                     "paper_veto {}: reduced to {n:.2} < min",
-                    cfg.id
+                    tag(cfg)
                 ));
                 if cfg.entry_mode == "event" {
                     universe_remove(data_dir, &cfg.id);
-                    events.push(format!("exec_drop {} (below min notional)", cfg.id));
+                    events.push(format!("exec_drop {} (below min notional)", tag(cfg)));
                 }
                 continue;
             }
@@ -1151,7 +1179,7 @@ pub fn tick(
         }
         events.push(format!(
             "paper_open {}: qty={:.6} @ {} notional={:.2} sig={:.5}",
-            cfg.id, qty, fmt_px(entry_px), notional, sig
+            tag(cfg), qty, fmt_px(entry_px), notional, sig
         ));
     }
     Ok(TickOutcome { evaluated: true, events })
@@ -1167,11 +1195,19 @@ pub fn status_payload(data_dir: &Path, cfg_file: &PaperFile) -> serde_json::Valu
             // mark-to-market: open positions valued at the newest live close
             let mut unrealized = 0.0;
             let mut open_detail: Vec<serde_json::Value> = Vec::new();
+            // mint/pair → human label, for the UI (chart tabs, position rows)
+            let labels: std::collections::HashMap<&str, &str> = cfg_file
+                .configs
+                .iter()
+                .filter(|c| !c.label.is_empty())
+                .map(|c| (c.pair.as_str(), c.label.as_str()))
+                .collect();
             for o in s.open_positions() {
                 let pair = o["pair"].as_str().unwrap_or("");
                 let qty = o["qty"].as_f64().unwrap_or(0.0);
                 let entry = o["entry_px"].as_f64().unwrap_or(0.0);
                 let mut row = o.clone();
+                row["label"] = json!(labels.get(pair).copied().unwrap_or(""));
                 if let Some(cur) = latest_close(&data_dir.join("bars.db"), pair) {
                     let u = (cur - entry) * qty;
                     unrealized += u;
@@ -1195,7 +1231,8 @@ pub fn status_payload(data_dir: &Path, cfg_file: &PaperFile) -> serde_json::Valu
                 "daily_pnl": s.daily_net_pnl(),
                 "configs": cfg_file.configs.iter().map(|c| serde_json::json!({
                     "id": c.id, "pair": c.pair, "producer": c.producer,
-                    "horizon": c.horizon, "k": c.k, "gate": c.gate
+                    "horizon": c.horizon, "k": c.k, "gate": c.gate,
+                    "label": c.label, "kind": c.kind
                 })).collect::<Vec<_>>(),
                 "open": open_detail,
                 "recent_trades": s.recent_trades(8),
@@ -1340,6 +1377,7 @@ mod tests {
             size_mult: 1.0,
             network: "solana".into(),
             pool: String::new(),
+            label: String::new(),
         }
     }
 
@@ -1487,6 +1525,7 @@ mod tests {
         assert!(uni.entries[0].pending_entry);
         assert_eq!(uni.entries[0].pair, "MINT_ONE_AAAAA");
         assert_eq!(uni.entries[0].pool, "POOL123");
+        assert_eq!(uni.entries[0].label, "ONE"); // UI shows the name
         assert!(!uni.processed.contains_key("MINT_STALE_BBBB"), "stale never acts");
         assert!(!uni.processed.contains_key("MINT_WATCH_CCCC"), "non-take never acts");
 

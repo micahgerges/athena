@@ -184,7 +184,10 @@ let TOKEN = localStorage.getItem('athena_token') || '';
 
 // ---------- chart (TradingView Lightweight Charts, self-hosted) ----------
 let chart = null, candleSeries = null, volSeries = null;
-let curPair = null, chartInterval = 60, pairsBuilt = false;
+let curPair = null, chartInterval = 60, pairsBuilt = '', pairLabels = {};
+
+// mint/pair → coin name ("Huss"); falls back to the raw pair for majors
+function labelFor(p) { return pairLabels[p] || p; }
 
 function initChart() {
   if (chart || !window.LightweightCharts) return;
@@ -208,18 +211,23 @@ function initChart() {
 }
 
 function buildPairButtons(pairs) {
-  if (pairsBuilt) return;
-  pairsBuilt = true;
+  const key = pairs.join('|');
+  if (pairsBuilt === key) return;
+  pairsBuilt = key;
   const box = document.getElementById('pairBtns');
   box.innerHTML = '';
   pairs.forEach(p => {
     const b = document.createElement('span');
     b.className = 'chip click';
-    b.textContent = p;
+    b.textContent = labelFor(p);   // coin name, not the base58 mint
+    b.title = p;                   // hover → full mint/pair
     b.dataset.pair = p;
     b.onclick = () => selectPair(p);
     box.appendChild(b);
   });
+  // (re)select: keep the current tab if it still exists, else first
+  const want = (curPair && pairs.includes(curPair)) ? curPair : pairs[0];
+  if (want) selectPair(want);
 }
 
 function selectPair(p) {
@@ -249,7 +257,7 @@ function renderMarkers() {
         price: Number(o.entry_px),
         color: '#5b9dff',
         lineStyle: LightweightCharts.LineStyle.Dashed,
-        title: `${o.cfg_id} entry`,
+        title: `${o.label || o.cfg_id} entry`,
       }));
     }
   });
@@ -389,8 +397,8 @@ function renderStatus(s) {
     s.controls_locked ? '— controls LOCKED (no token configured)' : '';
   if (s.chart) {
     chartInterval = s.chart.interval_minutes;
+    pairLabels = s.chart.pair_labels || {};
     buildPairButtons(s.chart.pairs);
-    if (!curPair && s.chart.pairs.length) selectPair(s.chart.pairs[0]);
   }
   const L = s.limits;
   document.getElementById('limits').innerHTML = [
@@ -509,7 +517,7 @@ async function loadPaper() {
     document.getElementById('paperOpen').innerHTML = openN
       ? p.open.map(o => {
           const ageH = Math.floor((now - new Date(o.entry_bar).getTime()) / 36e5);
-          return `<tr><td class="kind">${o.cfg_id}</td><td class="ts">${o.pair}</td>
+          return `<tr><td class="kind">${o.cfg_id}</td><td class="ts" title="${o.pair}">${labelFor(o.pair)}</td>
             <td class="ts">${Number(o.qty).toFixed(6)}</td><td>${num(o.entry_px)}</td>
             <td>${o.now_px != null ? num(o.now_px) : '–'}</td>
             <td class="${(o.unreal ?? 0) < 0 ? 'neg' : 'pos'}">${o.unreal != null ? num(o.unreal) : '–'}</td>
@@ -519,7 +527,7 @@ async function loadPaper() {
       : '<tr><td colspan="8" class="ts">no open positions</td></tr>';
     const tr = p.recent_trades || [];
     document.getElementById('paperTrades').innerHTML = tr.length
-      ? tr.map(t => `<tr><td class="kind">${t.cfg_id}</td><td class="ts">${t.pair}</td>
+      ? tr.map(t => `<tr><td class="kind">${t.cfg_id}</td><td class="ts" title="${t.pair}">${labelFor(t.pair)}</td>
           <td class="ts">${(t.opened || '').slice(5, 16)}</td><td class="ts">${(t.closed || '').slice(5, 16)}</td>
           <td class="${t.net < 0 ? 'neg' : 'pos'}">${num(t.net)}</td>
           <td class="ts">${(t.reason || '–')}</td><td>${num(t.equity_after)}</td></tr>`).join('')
