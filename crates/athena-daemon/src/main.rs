@@ -33,6 +33,7 @@ use std::time::Duration;
 
 const DASHBOARD_PAGE: &str = include_str!("dashboard.html");
 const CHART_LIB: &str = include_str!("vendor/lightweight-charts.standalone.production.js");
+const TV_DATAFEED: &str = include_str!("vendor/tv-datafeed.js");
 
 #[derive(Parser)]
 #[command(
@@ -550,6 +551,17 @@ async fn h_chart_lib() -> impl IntoResponse {
     )
 }
 
+/// TradingView Advanced Charts datafeed (browser → our /api/bars).
+async fn h_tv_datafeed() -> impl IntoResponse {
+    (
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )],
+        TV_DATAFEED,
+    )
+}
+
 // ---------------------------------------------------------------- producers
 
 #[derive(serde::Deserialize)]
@@ -866,6 +878,14 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/chat/messages", get(h_chat_messages))
         .route("/api/chat", post(h_chat))
         .route("/vendor/lightweight-charts.js", get(h_chart_lib))
+        .route("/vendor/tv-datafeed.js", get(h_tv_datafeed))
+        // TradingView Advanced Charts runtime (files land here after the
+        // owner's access request — README in that dir explains; empty
+        // until then, so requests 404 and the dashboard falls back)
+        .nest_service(
+            "/vendor/charting_library",
+            tower_http::services::ServeDir::new("/app/charting_library"),
+        )
         .with_state(app)
 }
 

@@ -29,6 +29,9 @@ ENV HF_HOME=/app/models/hf
 
 COPY --from=rust /src/target/release/athena /usr/local/bin/athena
 COPY research/athena_research /app/athena_research
+# TradingView Advanced Charts runtime (README-only until the owner's
+# access request lands the licensed files — see vendor/charting_library/)
+COPY crates/athena-daemon/vendor/charting_library /app/charting_library
 
 WORKDIR /app
 # Healthcheck = the heartbeat must be alive. A dead bot emits no bad numbers.

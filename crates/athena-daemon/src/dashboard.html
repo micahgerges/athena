@@ -198,6 +198,7 @@
   </div>
 </main>
 <script src="/vendor/lightweight-charts.js"></script>
+<script src="/vendor/tv-datafeed.js"></script>
 <script>
 let TOKEN = localStorage.getItem('athena_token') || '';
 
@@ -208,6 +209,10 @@ let curPair = null, chartInterval = 60, pairsBuilt = '', pairLabels = {};
 // iframe — browser-side only; the server never contacts tradingview.com)
 let chartMode = localStorage.getItem('athena_chart_mode') || 'self';
 let tvSymbols = {};
+// Advanced Charts (the private library FOMO runs): vendored runtime,
+// feature-detected — absent until the owner's access request lands.
+let tvLibPromise = null, tvLibReady = false, tvLib = null, tvLibActive = false;
+let tvPosLine = null;
 
 // mint/pair → coin name ("Huss"); falls back to the raw pair for majors
 function labelFor(p) { return pairLabels[p] || p; }
@@ -302,11 +307,12 @@ function ensureTvScript() {
 }
 
 function renderTvPosition() {
-  // floating position card over the TradingView embed: the free widget
-  // has no drawing API, so the entry/mark/PnL live HERE instead
+  // floating position card over the IFRAME fallback: the free widget has
+  // no drawing API. The Advanced Charts library draws a real position
+  // LINE instead (refreshTvPositionLine), so the card stays out of it.
   const el = document.getElementById('tvPos');
   if (!el) return;
-  const pos = chartMode === 'tv' && paperCache
+  const pos = (chartMode === 'tv' && !tvLibActive && paperCache)
     ? (paperCache.open || []).find(o => o.pair === curPair)
     : null;
   if (!pos) { el.style.display = 'none'; el.innerHTML = ''; return; }
@@ -322,27 +328,139 @@ function renderTvPosition() {
   el.style.display = 'block';
 }
 
-function applyMode() {
+// ---------- TradingView Advanced Charts (vendored library + our datafeed) ----------
+function ensureTvLibrary() {
+  if (tvLibReady) return Promise.resolve(true);
+  if (!tvLibPromise) {
+    tvLibPromise = fetch('/vendor/charting_library/charting_library.js', { method: 'HEAD' })
+      .then(r => {
+        if (!r.ok) return false;   // runtime not installed yet (access pending)
+        return new Promise((resolve, reject) => {
+          const s = document.createElement('script');
+          s.src = '/vendor/charting_library/charting_library.js';
+          s.onload = () => { tvLibReady = true; resolve(true); };
+          s.onerror = () => reject(new Error('runtime failed to load'));
+          document.head.appendChild(s);
+        });
+      })
+      .catch(() => false);
+  }
+  return tvLibPromise;
+}
+
+function destroyTvLib() {
+  tvLibActive = false;
+  tvPosLine = null;
+  try { if (tvLib && typeof tvLib.remove === 'function') tvLib.remove(); } catch (e) {}
+  tvLib = null;
+}
+
+function refreshTvPositionLine() {
+  // entry line ON the chart — the thing the free embed can't do.
+  // Rebuilt from paperCache; gone when the position closes.
+  if (!tvLibActive || !tvLib) return;
+  try {
+    if (tvPosLine && typeof tvPosLine.remove === 'function') tvPosLine.remove();
+  } catch (e) {}
+  tvPosLine = null;
+  if (!paperCache || !curPair) return;
+  const pos = (paperCache.open || []).find(o => o.pair === curPair);
+  if (!pos) return;
+  try {
+    const line = tvLib.activeChart().createPositionLine({ id: 'athena-open-pos' });
+    line.setPrice(Number(pos.entry_px));
+    if (typeof line.setQuantity === 'function') line.setQuantity(String(Number(pos.qty)));
+    if (typeof line.setText === 'function') {
+      line.setText(`${pos.label || pos.cfg_id} · OPEN $${Number(pos.notional).toFixed(0)}`);
+    }
+    if (typeof line.setLineColor === 'function') line.setLineColor('#5b9dff');
+    if (typeof line.setBodyTextColor === 'function') line.setBodyTextColor('#5b9dff');
+    tvPosLine = line;
+  } catch (e) {
+    console.error('position line', e);
+  }
+}
+
+function bootTvLibrary(pair) {
+  const box = document.getElementById('tvBox');
+  box.innerHTML = '';
+  const host = document.createElement('div');
+  host.id = 'tvLibChart';
+  host.style.cssText = 'width:100%;height:100%';
+  box.appendChild(host);
+  try {
+    tvLib = new TradingView.widget({
+      container: 'tvLibChart',
+      library_path: '/vendor/charting_library/',
+      datafeed: window.ATHENA_DATAFEED,
+      symbol: 'ATHENA:' + pair,
+      interval: String(chartInterval),
+      theme: 'dark',
+      style: '1',
+      locale: 'en',
+      timezone: 'Etc/UTC',
+      autosize: true,
+      allow_symbol_change: false,
+      save_image: false,
+      toolbar_bg: '#131722',
+      enable_publishing: false,
+      withdateranges: true,
+      hide_top_toolbar: false,
+      hide_legend: false,
+      overrides: { 'main_series_properties.candle_style': 'candles' },
+    });
+    tvLibActive = true;
+    const draw = () => refreshTvPositionLine();
+    if (typeof tvLib.onChartReady === 'function') tvLib.onChartReady(draw);
+    else setTimeout(draw, 2000);
+  } catch (e) {
+    console.error('tv library boot', e);
+    tvLib = null;
+    tvLibActive = false;
+    box.innerHTML = `<div style="display:flex;height:100%;align-items:center;justify-content:center;color:#7b8699;font-size:13px;text-align:center;padding:20px">
+      Advanced Charts failed to start (${e.message || e}) — use the self-hosted chart.</div>`;
+  }
+}
+
+async function applyMode() {
   const isTv = chartMode === 'tv';
   document.getElementById('chart').style.display = isTv ? 'none' : '';
   const tvBox = document.getElementById('tvBox');
   tvBox.style.display = isTv ? 'block' : 'none';
   const note = document.getElementById('chartNote');
-  renderTvPosition();
   if (!isTv) {
+    destroyTvLib();
     tvBox.innerHTML = '';
     note.textContent = '';
+    renderTvPosition();
     loadBars();
     return;
   }
   note.textContent = '';
+  let libOk = false;
+  try { libOk = await ensureTvLibrary(); } catch (e) { libOk = false; }
+  if (chartMode !== 'tv') return;   // user flipped away during the load
+
+  if (libOk) {
+    // the full library: ALL coins (custom datafeed → mints chartable),
+    // drawing tools, and the open position as a real line on the chart
+    destroyTvLib();
+    bootTvLibrary(curPair);
+    renderTvPosition();
+    return;
+  }
+
+  // fallback while the runtime is pending: the public iframe widget
+  destroyTvLib();
   tvBox.innerHTML = '';
   const sym = tvSymbols[curPair];
   if (!sym) {
-    // on-chain mints don't exist on any exchange feed TV knows
     tvBox.innerHTML = `<div style="display:flex;height:100%;align-items:center;justify-content:center;color:#7b8699;font-size:13px;text-align:center;padding:20px;line-height:1.7">
-      TradingView has no symbol for <b style="color:#d6b45c">${labelFor(curPair || '?')}</b> — it is an on-chain mint, not an exchange listing.<br>
-      The self-hosted chart shows its Gecko candles; majors (BTC/ETH) get the full TradingView tools.</div>`;
+      <div>TradingView has no public-widget symbol for <b style="color:#d6b45c">${labelFor(curPair || '?')}</b> — it is an on-chain mint.<br>
+      The <b>Advanced Charts runtime</b> (custom datafeed: mints chartable, full tools, position lines)
+      lands once the owner's access request is approved — see <code>vendor/charting_library/README.md</code>.<br>
+      Meanwhile the self-hosted chart shows its Gecko candles.</div></div>`;
+    renderTvPosition();
     return;
   }
   const host = document.createElement('div');
@@ -351,7 +469,7 @@ function applyMode() {
   tvBox.appendChild(host);
   ensureTvScript().then(() => {
     // the user may have switched tabs/mode while the script loaded
-    if (chartMode !== 'tv' || !document.getElementById('tvChart')) return;
+    if (chartMode !== 'tv' || tvLibActive || !document.getElementById('tvChart')) return;
     new TradingView.widget({
       container_id: 'tvChart',
       symbol: sym,
@@ -370,6 +488,7 @@ function applyMode() {
       show_popup_button: false,
       studies: [],
     });
+    renderTvPosition();
   }).catch(err => {
     tvBox.innerHTML = `<div style="display:flex;height:100%;align-items:center;justify-content:center;color:#7b8699;font-size:13px;text-align:center;padding:20px;line-height:1.7">
       TradingView failed to load (${err.message}).<br>
@@ -660,6 +779,7 @@ async function loadPaper() {
     paperCache = p;
     renderMarkers();
     renderTvPosition();
+    refreshTvPositionLine();
     document.getElementById('paperMeta').textContent = p.enabled
       ? `live feed · simulated fills · last bar ${p.last_bar ? p.last_bar.slice(5, 16) : '—'}`
       : 'disabled in config/paper.yaml';
