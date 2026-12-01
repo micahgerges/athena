@@ -89,6 +89,12 @@ def build_digest(data_dir: pathlib.Path, max_recent: int = 40) -> str:
             parts.append(f"\n## Latest {prefix}: {f.name}")
             parts.append(_summary_lines(f, pats))
 
+    # grade the JUDGE: forward returns of every recent verdict class
+    from . import outcome
+    verdict_sec = outcome.digest_section(data_dir)
+    if verdict_sec:
+        parts.append(verdict_sec)
+
     rules_path = data_dir / "memory" / "rules.json"
     if rules_path.exists():
         parts.append("\n## Distilled rules (active)")
@@ -115,7 +121,7 @@ def _jget(metrics_json: str, key: str):
 
 
 SYSTEM_PROMPT = """You are Athena's reflection engine for a crypto trading research harness.
-You receive a bounded journal digest: trial statistics, backtest/walk-forward reports, distilled rules, and open hypotheses.
+You receive a bounded journal digest: trial statistics, backtest/walk-forward reports, verdict outcomes (forward returns of take/watch/reject/safety classes — grade the judge), distilled rules, and open hypotheses.
 
 Respond with JSON ONLY, exactly this shape:
 {
@@ -126,7 +132,7 @@ Respond with JSON ONLY, exactly this shape:
 
 HARD CONSTRAINTS:
 - rules: at most 5 per call, each must be already supported by digest evidence.
-- hypotheses: at most 3; each trial command must use existing subcommands only (bench, sweep, walkforward, pbo, readiness, download, ledger) with concrete params.
+- hypotheses: at most 3; each trial command must use existing subcommands only (bench, sweep, walkforward, pbo, readiness, download, outcomes, ledger) with concrete params.
 - You may NOT propose code changes, config edits, risk-limit changes, or promotion of any strategy to real money.
 - If the evidence is weak, say so in the post_mortem and propose fewer hypotheses.
 - Do NOT propose re-running a trial whose parameters are already in the digest
@@ -135,7 +141,7 @@ HARD CONSTRAINTS:
   bench   --pair P --producers a,b --stride N --horizon N --oos F --source binance|kraken
   sweep   --pair P --producers a,b --horizons 12,24,48 --thresholds 0,0.5,1
   walkforward --pair P --producers a,b --horizon N --thresholds 0,1.0 --windows 12 --gates none,sma200,sma100
-  pbo / readiness / ledger --tail N / download --pair P --since YYYY-MM-DD
+  pbo / readiness / ledger --tail N / outcomes --hours 48 / download --pair P --since YYYY-MM-DD
 - Output raw JSON only — no markdown fences, no commentary."""
 
 

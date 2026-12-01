@@ -455,6 +455,53 @@ def cmd_selftest(args) -> int:
               "followed_open_by": [], "followed_exited_24h_by": [],
               "fomo_trending_rank": None})
 
+    # 20) verdict outcomes: dedup, window, forward returns, summarize
+    #     (injected prices — zero network)
+    import json as _json
+
+    from . import outcome as oc
+
+    rows = [
+        {"mint": "A", "symbol": "AAA", "status": "assessed_watch",
+         "ts_unix": 1000, "price_usd": 10.0},
+        {"mint": "A", "symbol": "AAA", "status": "assessed_take",  # newer wins
+         "ts_unix": 2000, "price_usd": 10.0, "assessment": {"size_mult": 0.4}},
+        {"mint": "B", "symbol": "BBB", "status": "safety_fail",
+         "ts_unix": 1500, "price_usd": 5.0,
+         "dossier": {"failures": ["min_liquidity_usd", "min_24h_usd"]}},
+    ]
+    with tempfile.TemporaryDirectory() as td:
+        p = pathlib.Path(td) / "c.jsonl"
+        p.write_text("\n".join(_json.dumps(r) for r in rows) + "\nnot json\n")
+        got = oc.load_candidates(p, hours=1e9)
+        check("outcomes dedup latest-per-mint",
+              len(got) == 2 and got[0]["mint"] == "A"
+              and got[0]["status"] == "assessed_take", str([(r['mint'], r['status']) for r in got]))
+        check("outcomes window filters old",
+              oc.load_candidates(p, hours=0.0) == [], str(oc.load_candidates(p, hours=0.0)))
+
+    prices = {"A": 12.0, "B": None}
+    recs = oc.compute([rows[1], rows[2]], lambda m: prices.get(m))
+    check("outcomes forward return",
+          recs[0]["ret_pct"] == 20.0 and recs[0]["verdict"] == "take"
+          and recs[1]["ret_pct"] is None and recs[1]["verdict"] == "safety",
+          str(recs))
+    # newest computed_at wins (fresh run beats an older prior snapshot)
+    for r in recs:
+        r["computed_at"] = 3
+    summ = oc.summarize(recs + [{"mint": "A", "verdict": "take",
+                                 "ret_pct": -5.0, "computed_at": 2}])
+    check("outcomes summarize latest + mean",
+          summ["take"]["n"] == 1 and summ["take"]["mean"] == 20.0
+          and summ["safety"]["n"] == 0, str(summ))
+    check("outcomes veto breakdown",
+          oc.veto_breakdown([rows[2]]) ==
+          [("min_liquidity_usd", 1), ("min_24h_usd", 1)],
+          str(oc.veto_breakdown([rows[2]])))
+    check("outcomes summary text",
+          "take: n=1" in oc.format_summary(summ, 2),
+          oc.format_summary(summ, 2))
+
     if failures:
         print(f"selftest: {len(failures)} FAILED ({failures})")
         return 1
@@ -588,6 +635,13 @@ def cmd_scout(args) -> int:
                      pathlib.Path(args.data_dir))
 
 
+def cmd_outcomes(args) -> int:
+    """Forward returns per verdict class — grade the judge."""
+    from . import outcome
+
+    return outcome.run(hours=args.hours, report=args.report)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="athena_research", description="Athena research + scout")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -644,6 +698,10 @@ def main(argv=None) -> int:
     p.add_argument("--config-dir", default="/app/config")
     p.add_argument("--data-dir", default="/app/data")
 
+    p = sub.add_parser("outcomes", help="forward returns per verdict — grade the judge")
+    p.add_argument("--hours", type=float, default=24.0)
+    p.add_argument("--report", action="store_true", help="also write data/bench/verdict-review-*.md")
+
     p = sub.add_parser("copy", help="FomoTop leaderboard → trader trust scorecard (keyless)")
     p.add_argument("--show", type=int, default=15, help="rows to print")
     p.add_argument("--mirror", action="store_true", help="replay copy signals (offline sim)")
@@ -659,7 +717,7 @@ def main(argv=None) -> int:
            "walkforward": cmd_walkforward, "reflect": cmd_reflect,
            "readiness": cmd_readiness, "pbo": cmd_pbo,
            "analyze": cmd_analyze, "copy": cmd_copy,
-           "scout": cmd_scout}[args.cmd](args)
+           "scout": cmd_scout, "outcomes": cmd_outcomes}[args.cmd](args)
     return ret if isinstance(ret, int) else 0
 
 

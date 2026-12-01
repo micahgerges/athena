@@ -47,10 +47,13 @@ docker run --rm -v "$PWD":/src -w /src rust:1-slim cargo test --workspace -j 2
 # build + run the stack (ONE service: daemon + research runtime)
 docker compose up -d --build
 docker compose exec athena athena status
-docker compose exec athena python -m athena_research selftest   # 86 checks
+docker compose exec athena python -m athena_research selftest   # 92 checks
 
 # the hunter, one pass (trending → safety → LLM assess)
 docker compose exec athena python -m athena_research scout
+
+# grade the judge: forward returns per verdict class (+ --report)
+docker compose exec athena python -m athena_research outcomes --hours 48
 
 # dashboard — http://192.168.0.100:7788/ from any device on your LAN
 # (read-only open; pause/resume/kill buttons need the token from

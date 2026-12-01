@@ -150,6 +150,13 @@
     <tbody id="paperTrades"><tr><td colspan="7" class="ts">no closed trades yet</td></tr></tbody>
   </table>
 
+  <h2>Hunter <span class="tv" id="hunterMeta">scout → safety → mimo assess</span></h2>
+  <div class="grid" id="hunterCards"><div class="card"><div class="v">–</div></div></div>
+  <table style="margin-top:8px">
+    <thead><tr><th>age</th><th>coin</th><th>verdict</th><th>conviction</th><th>size×</th><th>why</th></tr></thead>
+    <tbody id="hunterRows"><tr><td colspan="6" class="ts">loading…</td></tr></tbody>
+  </table>
+
   <h2>Copy pipeline <span class="tv" id="copyMeta">keyless · trust prior</span></h2>
   <div class="grid" id="copyCards"><div class="card"><div class="v">–</div></div></div>
   <table style="margin-top:8px">
@@ -557,11 +564,38 @@ async function loadCopy() {
   } catch (e) { console.error('copy', e); }
 }
 
+async function loadHunter() {
+  try {
+    const h = await api('/api/hunter');
+    const c = h.counts || {}, n = k => c[k] || 0;
+    document.getElementById('hunterCards').innerHTML =
+      `<div class="card"><div class="k">takes</div><div class="v">${n('assessed_take')}</div><div class="s">gate-eligible</div></div>` +
+      `<div class="card"><div class="k">watch</div><div class="v">${n('assessed_watch')}</div><div class="s">keep hunting</div></div>` +
+      `<div class="card"><div class="k">reject</div><div class="v">${n('assessed_reject')}</div><div class="s">judge said no</div></div>` +
+      `<div class="card"><div class="k">safety veto</div><div class="v">${n('safety_fail')}</div><div class="s">checklist said no</div></div>`;
+    const rows = h.verdicts || [];
+    document.getElementById('hunterRows').innerHTML = rows.length
+      ? rows.map(v => {
+          const age = v.ts ? Math.max(0, Math.round((Date.now() - new Date(v.ts).getTime()) / 3600000)) : '?';
+          const why = (v.reasons || []).join(' · ').slice(0, 170);
+          const vc = v.verdict === 'take' ? 'pos' : v.verdict === 'reject' ? 'neg' : '';
+          return `<tr><td class="ts">${age}h</td><td class="kind">${v.symbol || '?'}</td>` +
+            `<td class="${vc}">${v.verdict}${v.rank ? ` <span class="ts">#${v.rank}</span>` : ''}</td>` +
+            `<td class="ts">${v.conviction ?? '–'}</td>` +
+            `<td class="ts">${v.size_mult != null ? '×' + Number(v.size_mult).toFixed(2) : '–'}</td>` +
+            `<td class="ts">${why}</td></tr>`;
+        }).join('')
+      : '<tr><td colspan="6" class="ts">no verdicts yet</td></tr>';
+    document.getElementById('hunterMeta').textContent =
+      `${rows.length} latest verdicts · ${n('assessed_take')} takes`;
+  } catch (e) { console.error('hunter', e); }
+}
+
 async function refresh() {
   try {
     const [s, ev] = await Promise.all([api('/api/status'), api('/api/events?limit=40')]);
     renderStatus(s); renderFeed(ev);
-    loadRoster(); loadPaper(); loadCopy(); // own try/catch inside — never fails the refresh
+    loadRoster(); loadPaper(); loadCopy(); loadHunter(); // own try/catch inside — never fails the refresh
     document.getElementById('clock').textContent = 'last refresh ' + new Date().toISOString().slice(11, 19) + 'Z';
   } catch (e) {
     document.getElementById('pill').className = 'pill killed';

@@ -973,6 +973,9 @@ fn llm_exit_review(
 
 pub struct TickOutcome {
     pub events: Vec<String>,
+    /// Human-readable fill/close messages for Signal (kind "trade",
+    /// quiet-hours + cooldown respected — only kill/halt bypass).
+    pub alerts: Vec<String>,
 }
 
 fn load_closes(bars_db: &Path, pair: &str) -> Result<Vec<(i64, f64)>, String> {
@@ -1018,8 +1021,9 @@ pub fn tick(
     force: bool,
 ) -> Result<TickOutcome, String> {
     let mut events = vec![];
+    let mut alerts = vec![];
     if !cfg_file.enabled || cfg_file.configs.is_empty() {
-        return Ok(TickOutcome { events });
+        return Ok(TickOutcome { events, alerts: Vec::new() });
     }
     let store = PaperStore::open(data_dir)?;
     let kill = KillSwitch::new(data_dir);
@@ -1077,6 +1081,10 @@ pub fn tick(
                 events.push(format!(
                     "paper_close {}: {} qty={:.6} net={:.4} equity={:.2}",
                     tag(cfg), ex.reason, pos.qty, net, equity
+                ));
+                alerts.push(format!(
+                    "CLOSE {}: {} net {:+.2}$ → equity {:.2}",
+                    tag(cfg), ex.reason, net, equity
                 ));
                 if cfg.kind == "meme" {
                     // out of the universe — a re-entry needs a FRESH take
@@ -1176,8 +1184,12 @@ pub fn tick(
             "paper_open {}: qty={:.6} @ {} notional={:.2} sig={:.5}",
             tag(cfg), qty, fmt_px(entry_px), notional, sig
         ));
+        alerts.push(format!(
+            "OPEN {}: qty {:.4} @ {} (${:.0})",
+            tag(cfg), qty, fmt_px(entry_px), notional
+        ));
     }
-    Ok(TickOutcome { events })
+    Ok(TickOutcome { events, alerts })
 }
 
 pub fn status_payload(data_dir: &Path, cfg_file: &PaperFile) -> serde_json::Value {

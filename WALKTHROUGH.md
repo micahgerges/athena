@@ -201,7 +201,7 @@ hours — §9).
 | `walkforward` gates | `none/sma100/sma200/sma4800` | regime filters; both sma200 (8-day!) and sma4800 (200-day) **failed** their declared bars — recorded |
 
 CLI (all): `docker compose exec athena python -m athena_research <cmd>` —
-`selftest · download · bench · sweep · walkforward · analyze · pbo · readiness · reflect · copy · scout · ledger`.
+`selftest · download · bench · sweep · walkforward · analyze · pbo · readiness · reflect · copy · scout · outcomes · ledger`.
 
 ### Copy intel (from fomotop.money/guide, 2026-10 edition)
 
@@ -279,6 +279,9 @@ Facts that shape the memecoin lane — worth knowing before you suggest changes:
   quiet hours 00:00–05:00 NY, dry-run unless `data/notify.live` exists.
 - **Critical bypass**: kinds `kill`/`halt` skip quiet hours + cooldown —
   the one event that should wake you at 3am.
+- **Trade fills** (kind `trade`): paper OPEN/CLOSE texts, sent from the
+  heartbeat fire-and-forget — quiet hours + cooldown apply (an overnight
+  fill waits until morning; kill/halt never do).
 - `summary.rs`: daily summary at 09:00 NY (paper, readiness, kill/pause,
   trial count) — date flag written only after successful send.
 - Config: `config/notifications.yaml`. Test: `athena notify --message ...`

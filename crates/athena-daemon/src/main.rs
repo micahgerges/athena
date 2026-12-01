@@ -681,6 +681,60 @@ async fn h_paper(State(app): State<Arc<App>>) -> impl IntoResponse {
     Json(paper::status_payload(&app.data_dir, &pf))
 }
 
+/// The Hunter feed: latest verdict per candidate + status counts
+/// (dashboard section — the autonomous hunt, made visible).
+async fn h_hunter(State(app): State<Arc<App>>) -> impl IntoResponse {
+    let raw = fs::read_to_string(app.data_dir.join("copy").join("candidates.jsonl"))
+        .unwrap_or_default();
+    let mut counts: HashMap<String, u64> = HashMap::new();
+    let mut seen: HashMap<String, Value> = HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+    for line in raw.lines().rev() {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let status = v
+            .get("status")
+            .and_then(|s| s.as_str())
+            .unwrap_or("")
+            .to_string();
+        if status.is_empty() {
+            continue;
+        }
+        *counts.entry(status.clone()).or_default() += 1;
+        if !status.starts_with("assessed_") {
+            continue;
+        }
+        let mint = match v.get("mint").and_then(|m| m.as_str()) {
+            Some(m) => m.to_string(),
+            None => continue,
+        };
+        if seen.contains_key(&mint) {
+            continue; // newest verdict per mint wins (lines are newest-first)
+        }
+        seen.insert(
+            mint.clone(),
+            json!({
+                "ts": v.get("ts"),
+                "symbol": v.get("symbol"),
+                "mint": mint,
+                "verdict": status.trim_start_matches("assessed_"),
+                "conviction": v.get("assessment").and_then(|a| a.get("conviction")),
+                "size_mult": v.get("assessment").and_then(|a| a.get("size_mult")),
+                "reasons": v.get("assessment").and_then(|a| a.get("reasons")),
+                "rank": v.get("fomo_board_rank"),
+            }),
+        );
+        order.push(mint);
+    }
+    let verdicts: Vec<Value> = order
+        .into_iter()
+        .filter_map(|m| seen.remove(&m))
+        .take(15)
+        .collect();
+    Json(json!({ "counts": counts, "verdicts": verdicts }))
+}
+
 async fn h_copy(State(app): State<Arc<App>>) -> impl IntoResponse {
     let mut out = json!({
         "fetched_at": Value::Null, "total": 0,
@@ -804,6 +858,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/producers", get(h_producers))
         .route("/api/paper", get(h_paper))
         .route("/api/copy", get(h_copy))
+        .route("/api/hunter", get(h_hunter))
         .route("/api/chat/sessions", get(h_chat_sessions))
         .route("/api/chat/messages", get(h_chat_messages))
         .route("/api/chat", post(h_chat))
@@ -854,6 +909,23 @@ async fn run_heartbeat(app: Arc<App>, interval: u64) {
                                 let _ = ctx
                                     .journal
                                     .append("paper", "engine", &json!({ "event": ev }));
+                            }
+                            // fills/closes → Signal (kind "trade": quiet
+                            // hours + cooldown apply; fire-and-forget so a
+                            // dead signal-cli never stalls the heartbeat)
+                            for al in outcome.alerts {
+                                println!("[trade] {al}");
+                                let _ = ctx
+                                    .journal
+                                    .append("trade", "engine", &json!({ "event": al }));
+                                let ncfg = notify::NotifyConfig::load(
+                                    &a.config_dir.join("notifications.yaml"),
+                                );
+                                std::thread::spawn(move || {
+                                    if let Err(e) = notify::send(&ncfg, "trade", &al) {
+                                        eprintln!("[trade] notify skipped: {e}");
+                                    }
+                                });
                             }
                         }
                         Err(e) => {
@@ -1045,6 +1117,10 @@ fn main() -> Result<()> {
             for ev in &outcome.events {
                 ctx.journal.append("paper", "ctl", &json!({ "event": ev }))?;
                 println!("{ev}");
+            }
+            for al in &outcome.alerts {
+                ctx.journal.append("trade", "ctl", &json!({ "event": al }))?;
+                println!("[trade] {al}");
             }
         }
         Cmd::CopyPoll => {
