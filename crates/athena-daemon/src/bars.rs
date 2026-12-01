@@ -31,6 +31,11 @@ pub struct ChartCfg {
     pub interval_minutes: u32,
     #[serde(default = "d_pairs")]
     pub pairs: Vec<String>,
+    /// pair → TradingView symbol for the embedded widget (majors only —
+    /// on-chain mints don't exist on exchange feeds; empty = self-hosted
+    /// chart is the only engine for that pair).
+    #[serde(default)]
+    pub tv_symbols: std::collections::HashMap<String, String>,
 }
 
 fn d_interval() -> u32 {
@@ -45,6 +50,7 @@ impl Default for ChartCfg {
         Self {
             interval_minutes: d_interval(),
             pairs: d_pairs(),
+            tv_symbols: std::collections::HashMap::new(),
         }
     }
 }

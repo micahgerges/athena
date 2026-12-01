@@ -4,3 +4,9 @@
 # GeckoTerminal hourly candles under their mint).
 interval_minutes: 60
 pairs: ["BTC/USD", "ETH/USD"]
+# TradingView widget symbols (chart engine toggle) — majors only:
+# on-chain mints have no exchange listing, so memes always render on the
+# self-hosted chart.
+tv_symbols:
+  BTC/USD: "KRAKEN:BTCUSD"
+  ETH/USD: "KRAKEN:ETHUSD"

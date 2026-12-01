@@ -338,6 +338,8 @@ async fn h_status(State(app): State<Arc<App>>) -> impl IntoResponse {
     };
     let notify_live = Path::new(&ctx.notify.live_path).exists();
     let (pairs, pair_labels) = chart_tab_pairs(&app);
+    let tv_symbols = serde_json::to_value(bars::ChartCfg::load(&app.config_dir).tv_symbols)
+        .unwrap_or(Value::Object(serde_json::Map::new()));
     let body = json!({
         "ts": Utc::now().to_rfc3339(),
         "kill": ctx.kill.tripped(),
@@ -359,6 +361,7 @@ async fn h_status(State(app): State<Arc<App>>) -> impl IntoResponse {
         "chart": {
             "pairs": pairs,
             "pair_labels": pair_labels,
+            "tv_symbols": tv_symbols,
             "interval_minutes": bars::ChartCfg::load(&app.config_dir).interval_minutes,
         },
         "verdicts": bench_verdicts(&app.data_dir),

@@ -224,7 +224,11 @@ it never bypasses sizing. Copy-lag is assumed and modeled — the scorecard uses
 3. Primary timeframe: 1h recommended for first validation; harness may extend
    to 5m later (owner: "the harness decides dynamically").
 4. Exact fee tiers at onboarding (verify, don't trust docs).
-5. Owner wants the **full TradingView widget embedded** alongside our
-   lightweight-charts panel (future dashboard pass) — external script
-   from tradingview.com, so decide then: iframe-widget toggle vs staying
-   fully self-hosted.
+5. ~~Owner wants the **full TradingView widget embedded**~~ **RESOLVED
+   2026-12-01**: added as a chart-engine toggle (self-hosted |
+   TradingView). The widget is a browser-side iframe from
+   tradingview.com — the server never contacts TV; symbols come from
+   `config/chart.yaml → tv_symbols` (majors only — on-chain mints have
+   no exchange listing, so memes always render on the self-hosted chart
+   with their Gecko candles). Drawing tools visible
+   (`hide_side_toolbar: 0`).
