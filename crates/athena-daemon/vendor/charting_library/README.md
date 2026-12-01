@@ -5,18 +5,25 @@ OUR datafeed (exchange `ATHENA`, candles from bars.db — mints included).
 Access is RESTRICTED: the repo is private and requires a signed
 agreement. One manual step, the owner's:
 
-1. **Request access** (free, reply≈ 1 week):
-   https://www.tradingview.com/charting-library/
+1. **Request access** (free, reply ≈ 1 week) — official landing page
+   with the access-request form:
+   https://www.tradingview.com/advanced-charts/
+   (the /charting-library/ path I first gave was dead; this is the one
+   linked from the official "Get started" docs)
    — use a real email; sign the agreement they send back.
-2. Approval gives GitHub SSH access to TradingView's private repo:
-   `git@github.com:TradingView/charting_library.git`
-3. Clone it and copy **its `charting_library/` folder contents** into
-   THIS directory (you should end up with `charting_library.js`,
-   `bundles/`, … next to this README).
-   The `.gitignore` keeps the runtime out of GitHub (licensed code);
-   this README stays.
+2. Approval → GitHub invitation to the private repo
+   `github.com/tradingview/charting_library`.
+3. Copy the repo's **`charting_library/`** folder contents into THIS
+   directory (you should end up with `charting_library.js`, `bundles/`,
+   … next to this README; the repo's `datafeeds/` sample is NOT needed —
+   we ship our own datafeed at `src/vendor/tv-datafeed.js`).
 4. Rebuild — everything else is already wired:
    `docker compose build athena && docker compose up -d athena`
+
+**License note (from the official docs):** the library is NOT
+redistributable — no part may appear in any public repository. The
+`.gitignore` here keeps every runtime file out of GitHub (only this
+README is committed); keep it that way.
 
 Until the files exist, the dashboard's TradingView toggle falls back to
 the public iframe widget (majors only) and says so on meme tabs. The
