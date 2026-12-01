@@ -232,7 +232,7 @@ let tvPosLine = null;
 // "pro tools" engine: KLineChart (Apache-2.0) — drawing toolbar +
 // indicators for ALL coins (our data, mints included), no license gate.
 let klinePromise = null, klineReady = false;
-let kc = null, kcPair = null, kcLastTs = 0, kcBars = [], kcInd = {};
+let kc = null, kcBars = [], kcInd = {}, kcSub = null;
 
 // mint/pair → coin name ("Huss"); falls back to the raw pair for majors
 function labelFor(p) { return pairLabels[p] || p; }
@@ -462,7 +462,7 @@ function ensureKline() {
   return klinePromise;
 }
 
-function bootTools(pair) {
+async function bootTools(pair) {
   if (!kc) {
     try {
       kc = klinecharts.init('toolsBox');
@@ -479,6 +479,56 @@ function bootTools(pair) {
           separator: { color: '#232a38' },
         });
       } catch (e) { console.error('kline styles', e); }
+      // v10 DataLoader: the library PULLS from our /api/bars and we push
+      // live bars through subscribeBar (30s poll) — mints included,
+      // because the ticker IS our pair/mint, no exchange listing needed
+      kc.setDataLoader({
+        getBars({ type, symbol, callback }) {
+          const p = symbol.ticker;
+          fetch(`/api/bars?pair=${encodeURIComponent(p)}&interval=60&limit=2000`)
+            .then(r => (r.ok ? r.json() : []))
+            .then(rows => {
+              const bars = rows.map(r => ({
+                timestamp: r.time * 1000,   // klinecharts wants ms
+                open: r.open, high: r.high, low: r.low, close: r.close,
+                volume: r.volume,
+              }));
+              if (p === curPair) {
+                kcBars = bars;
+                const src = p.includes('/') ? 'Kraken public OHLC' : 'GeckoTerminal hourly';
+                document.getElementById('chartMeta').textContent =
+                  `${labelFor(p)} · ${chartInterval}min · ${bars.length} bars · source: ${src} · pro tools`;
+                if (type === 'init') setTimeout(drawToolsEntry, 300);
+              }
+              callback(bars, false);   // false = no more data (we hold it all)
+            })
+            .catch(() => callback([], false));
+        },
+        subscribeBar({ symbol, callback }) {
+          const p = symbol.ticker;
+          if (kcSub) clearInterval(kcSub);
+          const poll = () => fetch(`/api/bars?pair=${encodeURIComponent(p)}&interval=60&limit=2`)
+            .then(r => (r.ok ? r.json() : []))
+            .then(rows => {
+              if (!rows.length) return;
+              const r = rows[rows.length - 1];
+              const bar = { timestamp: r.time * 1000, open: r.open,
+                            high: r.high, low: r.low, close: r.close,
+                            volume: r.volume };
+              if (p === curPair && kcBars.length &&
+                  bar.timestamp >= kcBars[kcBars.length - 1].timestamp) {
+                kcBars[kcBars.length - 1] = bar;
+              }
+              callback(bar);
+            })
+            .catch(() => {});
+          poll();
+          kcSub = setInterval(poll, 30000);
+        },
+        unsubscribeBar() {
+          if (kcSub) { clearInterval(kcSub); kcSub = null; }
+        },
+      });
     } catch (e) {
       document.getElementById('toolsBox').innerHTML =
         `<div style="display:flex;height:100%;align-items:center;justify-content:center;color:#7b8699;font-size:13px">
@@ -486,40 +536,14 @@ function bootTools(pair) {
       return;
     }
   }
-  loadToolsBars();
-}
-
-async function loadToolsBars() {
-  if (chartMode !== 'tools' || !kc) return;
-  const note = document.getElementById('chartNote');
+  // precision from the actual price (sub-penny mints!) then load the symbol
   try {
-    const res = await fetch(`/api/bars?pair=${encodeURIComponent(curPair)}&interval=${chartInterval}&limit=1000`);
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const rows = await res.json();
-    if (!rows.length) { note.textContent = 'no bars yet — fetching…'; return; }
-    note.textContent = '';
-    const bars = rows.map(r => ({
-      timestamp: r.time * 1000,   // klinecharts wants ms
-      open: r.open, high: r.high, low: r.low, close: r.close, volume: r.volume,
-    }));
-    kcBars = bars;
-    const src = curPair.includes('/') ? 'Kraken public OHLC' : 'GeckoTerminal hourly';
-    document.getElementById('chartMeta').textContent =
-      `${labelFor(curPair)} · ${chartInterval}min · ${rows.length} bars · source: ${src} · pro tools`;
-    if (kcPair !== curPair) {
-      kc.applyNewData(bars);
-      kcPair = curPair;
-      kcLastTs = bars[bars.length - 1].timestamp;
-      drawToolsEntry();
-    } else {
-      const last = bars[bars.length - 1];
-      if (last.timestamp >= kcLastTs) {
-        try { kc.updateData(last); } catch (e) {}
-        kcLastTs = last.timestamp;
-      }
-    }
+    const rows = await (await fetch(`/api/bars?pair=${encodeURIComponent(pair)}&interval=60&limit=1`)).json();
+    const last = rows.length ? rows[rows.length - 1].close : 1;
+    const prec = last >= 1000 ? 2 : last >= 1 ? 4 : last >= 0.01 ? 6 : 8;
+    kc.setSymbol({ ticker: pair, pricePrecision: prec, volumePrecision: prec });
   } catch (e) {
-    note.textContent = 'chart data unavailable: ' + (e.message || e);
+    try { kc.setSymbol({ ticker: pair }); } catch (e2) { console.error('setSymbol', e2); }
   }
 }
 
@@ -548,11 +572,10 @@ function toggleKcIndicator(name) {
   if (!kc) return;
   try {
     if (kcInd[name]) {
-      try { kc.removeIndicator({ id: 'i-' + name }); }
-      catch (e) { try { kc.removeIndicator({ name }); } catch (e2) {} }
+      kc.removeIndicator({ name });   // IndicatorFilter: {id|paneId|name}
       kcInd[name] = false;
     } else {
-      kc.createIndicator(name, false, { id: 'i-' + name });
+      kc.createIndicator(name, false);
       kcInd[name] = true;
     }
   } catch (e) { console.error('indicator', name, e); }
@@ -729,7 +752,7 @@ function renderMarkers() {
 }
 
 async function loadBars() {
-  if (chartMode === 'tools') { loadToolsBars(); return; }
+  if (chartMode === 'tools') return;   // v10 loader + subscribeBar own it
   if (chartMode === 'tv' || !curPair || !candleSeries) return;
   const note = document.getElementById('chartNote');
   try {
