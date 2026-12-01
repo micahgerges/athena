@@ -222,6 +222,9 @@ let TOKEN = localStorage.getItem('athena_token') || '';
 // ---------- chart (TradingView Lightweight Charts, self-hosted) ----------
 let chart = null, candleSeries = null, volSeries = null;
 let curPair = null, chartInterval = 60, pairsBuilt = '', pairLabels = {};
+// last status payload + limits (for the dollarized risk envelope, which
+// needs both the % limits AND the live paper equity to compute dollars)
+let statusCache = null, limitsCache = null;
 // chart engine: 'self' (our bars, lightweight-charts) | 'tv' (TradingView
 // iframe — browser-side only; the server never contacts tradingview.com)
 let chartMode = localStorage.getItem('athena_chart_mode') || 'self';
@@ -878,15 +881,35 @@ function renderStatus(s) {
     buildPairButtons(s.chart.pairs);
   }
   const L = s.limits;
+  statusCache = s;
+  limitsCache = L;
+  renderLimits();
+}
+
+// risk envelope in DOLLARS (owner: "build the UI around monetary values") —
+// each limit shown as % of the account AND the actual dollars it means,
+// re-rendered from loadPaper once the live equity is known
+function renderLimits() {
+  const L = limitsCache;
+  if (!L) return;
+  const eq = paperCache ? (paperCache.equity_marked ?? paperCache.equity) : 1000;
+  // paper account's own bases first (real risk-state HWM/stake are 0 until
+  // M4 funds the live stake) — fall back to status values
+  const hwm = (paperCache && paperCache.hwm) || (statusCache ? statusCache.hwm_equity : 0);
+  const stake = (paperCache && paperCache.equity_start)
+    || (statusCache && statusCache.stake_funded) || 1000;
+  const usd = v => '$' + Math.round(v).toLocaleString();
   document.getElementById('limits').innerHTML = [
-    ['risk/trade', pct(L.risk_per_trade_frac)],
-    ['max exposure', pct(L.max_spot_exposure_frac)],
-    ['asset cap', pct(L.per_asset_cap_frac)],
-    ['daily breaker', pct(L.daily_loss_limit_frac)],
-    ['drawdown kill', pct(L.drawdown_kill_frac)],
-    ['personal stop', pct(L.personal_stop_frac)],
-    ['min order', num(L.min_order_notional)],
-  ].map(([k, v]) => `<span class="chip">${k} <b>${v}</b></span>`).join('');
+    ['risk/trade', pct(L.risk_per_trade_frac), usd(L.risk_per_trade_frac * eq) + ' budget'],
+    ['max exposure', pct(L.max_spot_exposure_frac), 'up to ' + usd(L.max_spot_exposure_frac * eq)],
+    ['asset cap', pct(L.per_asset_cap_frac), usd(L.per_asset_cap_frac * eq) + ' per coin'],
+    ['daily breaker', pct(L.daily_loss_limit_frac), usd(L.daily_loss_limit_frac * eq) + ' loss → 24h halt'],
+    ['drawdown kill', pct(L.drawdown_kill_frac), hwm ? usd(L.drawdown_kill_frac * hwm) + ' below HWM' : ''],
+    ['personal stop', pct(L.personal_stop_frac), usd(L.personal_stop_frac * stake) + ' of stake'],
+    ['min order', num(L.min_order_notional), 'floor'],
+  ].map(([k, v, d]) =>
+    `<span class="chip">${k} <b>${v}</b> <span style="color:var(--dim)">${d}</span></span>`
+  ).join('');
 }
 
 function renderFeed(rows) {
@@ -992,7 +1015,15 @@ async function loadPaper() {
       <div class="card"><div class="k">unrealized</div><div class="v ${unrl < 0 ? 'neg' : (unrl > 0 ? 'pos' : '')}">${num(unrl)}</div><div class="s">open positions, live mark</div></div>
       <div class="card"><div class="k">daily pnl (realized)</div><div class="v ${p.daily_pnl < 0 ? 'neg' : (p.daily_pnl > 0 ? 'pos' : '')}">${num(p.daily_pnl)}</div><div class="s">UTC day</div></div>
       <div class="card"><div class="k">hwm</div><div class="v">${num(p.hwm)}</div></div>
-      <div class="card"><div class="k">open positions</div><div class="v">${openN}</div><div class="s">${(p.configs || []).length} configs · dynamic exits</div></div>`;
+      <div class="card"><div class="k">open positions</div><div class="v">${openN}</div><div class="s">${(p.configs || []).length} configs · dynamic exits</div></div>
+      <div class="card"><div class="k">open exposure</div>
+        <div class="v">${(() => { const x = (p.open || []).reduce((a, o) => a + Number(o.notional || 0), 0); return '$' + Math.round(x).toLocaleString(); })()}</div>
+        <div class="s">${(() => {
+          const cap = limitsCache ? limitsCache.max_spot_exposure_frac : 0.5;
+          const eq = p.equity_marked ?? p.equity;
+          return 'of $' + Math.round(cap * eq).toLocaleString() + ' risk cap';
+        })()}</div></div>`;
+    renderLimits();   // dollars now use the live equity
     const now = Date.now();
     document.getElementById('paperOpen').innerHTML = openN
       ? p.open.map(o => {
