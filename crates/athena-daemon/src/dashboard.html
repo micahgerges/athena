@@ -680,7 +680,10 @@
 </div>
 <script src="/vendor/lightweight-charts.js"></script>
 <script>
-let TOKEN = localStorage.getItem('athena_token') || '';
+let TOKEN = (localStorage.getItem('athena_token') || '')
+  .replace(/[^\x20-\x7E]/g, '');   // printable ASCII only — one stray
+                                   // newline/emoji makes Firefox's fetch
+                                   // throw a ByteString TypeError
 
 // ---------- chart (TradingView Lightweight Charts, self-hosted) ----------
 let chart = null, candleSeries = null, volSeries = null;
@@ -1174,13 +1177,13 @@ async function loadBars() {
 
 async function api(path, opts = {}) {
   const headers = { 'content-type': 'application/json' };
-  if (TOKEN) headers['x-athena-token'] = TOKEN;
+  const tk = TOKEN.replace(/[^\x20-\x7E]/g, '');   // never feed garbage to fetch
+  if (tk) headers['x-athena-token'] = tk;
   const res = await fetch(path, { ...opts, headers });
   if (res.status === 401 || res.status === 403) {
     if (confirm('Dashboard key required. OK to enter it now.')) {
-      TOKEN = prompt('DASHBOARD_TOKEN:');
-      if (TOKEN) localStorage.setItem('athena_token', TOKEN.trim());
-      TOKEN = (TOKEN || '').trim();
+      TOKEN = (prompt('DASHBOARD_TOKEN:') || '').trim().replace(/[^\x20-\x7E]/g, '');
+      if (TOKEN) localStorage.setItem('athena_token', TOKEN);
       const h2 = { 'content-type': 'application/json' };
       if (TOKEN) h2['x-athena-token'] = TOKEN;
       const r2 = await fetch(path, { ...opts, headers: h2 });
@@ -1697,9 +1700,10 @@ function syncEngineMenu() {
     const t = prompt('Dashboard token (leave blank to clear):',
       localStorage.getItem('athena_token') || '');
     if (t === null) return;
-    if (t.trim()) {
-      localStorage.setItem('athena_token', t.trim());
-      TOKEN = t.trim();
+    const tv = t.trim().replace(/[^\x20-\x7E]/g, '');
+    if (tv) {
+      localStorage.setItem('athena_token', tv);
+      TOKEN = tv;
     } else {
       localStorage.removeItem('athena_token');
       TOKEN = '';
@@ -1782,6 +1786,9 @@ async function clearKey(name) {
 }
 document.getElementById('miLogout').addEventListener('click', async () => {
   try { await api('/api/logout', { method: 'POST' }); } catch (e) { /* cookie may be gone */ }
+  // a stored header token would re-auth the next probe — sign out means out
+  localStorage.removeItem('athena_token');
+  TOKEN = '';
   location.reload();   // boot gate re-runs → login page
 });
 
@@ -1860,7 +1867,7 @@ async function doLogin() {
   const inp = document.getElementById('lgIn');
   const btn = document.getElementById('lgBtn');
   const err = document.getElementById('lgErr');
-  const v = (inp.value || '').trim();
+  const v = (inp.value || '').trim().replace(/[^\x20-\x7E]/g, '');
   if (!v) return;
   err.textContent = '';
   btn.disabled = true;
