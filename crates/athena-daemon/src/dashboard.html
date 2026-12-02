@@ -253,13 +253,15 @@
           background: var(--bg); border: 1px solid var(--line);
           border-radius: 10px; overflow: hidden; }
   th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line);
-           font-size: 12px; vertical-align: top; overflow-wrap: anywhere; }
+           font-size: 12px; vertical-align: top; overflow-wrap: break-word; }
   th { color: var(--dim); text-transform: uppercase; font-size: 10px; letter-spacing: 1px; background: var(--bg); }
   tr:last-child td { border-bottom: 0; }
   /* positions table rows ARE the chart selector */
   #paperRows tr[data-pair] { cursor: pointer; }
   #paperRows tr[data-pair]:hover td { background: rgba(255,255,255,.035); }
   #paperRows tr.sel td { background: var(--hover); }
+  /* mints may break under pressure — they must not starve NET/EQUITY */
+  #paperRows td.pair { word-break: break-all; }
   td.kind { color: var(--blue); font-weight: 600; white-space: nowrap; }
   td.ts { color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
   td.payload { color: var(--txt); word-break: break-word; max-width: 480px; }
@@ -480,7 +482,6 @@
     <span class="chip click" data-kind="meme">meme</span>
     <span class="chip click" data-kind="major">major</span>
     <span class="chip" style="border:none;background:transparent;color:var(--dim)">chain:</span>
-    <span class="chip click active" data-chain="all">all</span>
     <span id="chainChips" style="display:contents"></span>
   </div>
   <table style="margin-top:8px">
@@ -886,7 +887,7 @@ function renderPaperTable() {
       const ageH = Math.floor((now - new Date(o.entry_bar).getTime()) / 36e5);
       return `<tr data-pair="${o.pair}" class="${sel(o.pair)}">` +
         `<td class="kind">${o.cfg_id}</td>` +
-        `<td class="ts" title="${o.pair}">${labelFor(o.pair)}</td>` +
+        `<td class="pair" title="${o.pair}">${labelFor(o.pair)}</td>` +
         `<td class="ts">${kKind(o.cfg_id)}</td><td class="ts">${kChain(o.cfg_id)}</td>` +
         `<td class="ts">${Number(o.qty).toFixed(6)}</td>` +
         `<td>${num(o.entry_px)}</td>` +
@@ -902,7 +903,7 @@ function renderPaperTable() {
     body.innerHTML = rows.length ? rows.map(t =>
       `<tr data-pair="${t.pair}" class="${sel(t.pair)}">` +
       `<td class="kind">${t.cfg_id}</td>` +
-      `<td class="ts" title="${t.pair}">${labelFor(t.pair)}</td>` +
+      `<td class="pair" title="${t.pair}">${labelFor(t.pair)}</td>` +
       `<td class="ts">${kKind(t.cfg_id)}</td><td class="ts">${kChain(t.cfg_id)}</td>` +
       `<td class="ts">${(t.opened || '').slice(5, 16)}</td>` +
       `<td class="ts">${(t.closed || '').slice(5, 16)}</td>` +
