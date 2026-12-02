@@ -331,6 +331,10 @@
     color: var(--txt); background: var(--bg); border: 1px solid var(--line);
     border-radius: 10px; padding: 14px 16px; margin: 10px 0; }
   .sd-meta { font-size: 11.5px; color: var(--muted); margin-top: 10px; }
+  .ls-head { font-family: var(--font-serif); font-size: 15.5px;
+    font-weight: 600; color: var(--dim); margin: 2px 0 10px; }
+  .ls-head .tv { font-family: var(--font-mono); font-weight: 400; }
+  .live-dot { color: var(--green); font-size: 10px; margin-right: 5px; }
   /* ---------- login gate ---------- */
   #loginView {
     position: fixed; inset: 0; background: var(--bg); z-index: 80;
@@ -703,6 +707,11 @@ try {
   </section>
 
   <section class="view" id="view-strategies" data-title="Strategies">
+  <div id="liveWrap">
+    <div class="ls-head">Running now <span class="tv" id="liveMeta"></span></div>
+    <div class="strat-grid" id="liveCards"></div>
+  </div>
+  <div class="ls-head" id="libHead">Library</div>
   <div class="controls" style="margin-bottom:10px" id="stratBar">
     <span class="chip click active" data-tag="all">All</span>
     <span id="stratTagChips" style="display:contents"></span>
@@ -738,6 +747,9 @@ try {
   </section>
 
   <section class="view" id="view-activity" data-title="Event feed">
+  <div class="grid" id="procCards" style="margin-bottom:12px">
+    <div class="card"><div class="k">processes</div><div class="v">–</div><div class="s">loading…</div></div>
+  </div>
   <table>
     <thead><tr><th>time (UTC)</th><th>kind</th><th>correlation</th><th>payload</th></tr></thead>
     <tbody id="feed"><tr><td colspan="4" class="ts">loading…</td></tr></tbody>
@@ -1576,6 +1588,8 @@ function renderLimits() {
 }
 
 function renderFeed(rows) {
+  const hb = rows.find(r => r.kind === 'heartbeat');
+  if (hb) lastHeartbeatTs = hb.ts;   // processes panel (Activity)
   const body = document.getElementById('feed');
   if (!rows.length) { body.innerHTML = '<tr><td colspan="4" class="ts">no events yet</td></tr>'; return; }
   body.innerHTML = rows.map(r => {
@@ -1701,6 +1715,7 @@ async function loadPaper() {
     paperCache = p;
     cfgMeta = {};
     (p.configs || []).forEach(c => { cfgMeta[c.id] = { kind: c.kind, network: c.network }; });
+    renderStrategies();   // live-strategy cards read paperCache (this may land after loadStrategies)
     renderMarkers();
     renderTvPosition();
     drawToolsEntry();
@@ -1772,6 +1787,10 @@ async function loadPaper() {
 let strategiesCache = [];
 let stratFilter = 'all';
 let stratView = 'grid';   // 'grid' | 'detail'
+// process-panel state (Activity page) fed by the loaders below
+let lastHeartbeatTs = null;
+let copyFetchedAt = null;
+let hunterCounts = {};
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c =>
@@ -1797,22 +1816,30 @@ function renderStrategies() {
     `<span class="chip click${t === stratFilter ? ' active' : ''}" data-tag="${esc(t)}">${esc(t)}</span>`).join('');
   document.querySelectorAll('#stratBar .chip[data-tag]').forEach(c =>
     c.classList.toggle('active', c.dataset.tag === stratFilter));
-  document.getElementById('stratMeta').textContent = list.length
-    ? `${list.length} saved · ${tags.length} tags` : 'nothing saved yet';
+  document.getElementById('stratMeta').textContent =
+    `${((paperCache && paperCache.configs) || []).length} live · ${list.length} saved` +
+    (tags.length ? ` · ${tags.length} tags` : '');
   const rows = stratFilter === 'all' ? list
     : list.filter(s => (s.tags || []).includes(stratFilter));
   const detail = document.getElementById('stratDetail');
   const grid = document.getElementById('stratCards');
   const empty = document.getElementById('stratEmpty');
+  const live = document.getElementById('liveWrap');
+  const libHead = document.getElementById('libHead');
   if (stratView === 'detail') {
     grid.style.display = 'none';
     empty.style.display = 'none';
+    live.style.display = 'none';
+    libHead.style.display = 'none';
     detail.style.display = '';
   } else {
     detail.style.display = 'none';
+    live.style.display = '';
+    libHead.style.display = '';
     grid.style.display = '';
     empty.style.display = list.length ? 'none' : '';
   }
+  renderLiveStrategies();
   grid.innerHTML = rows.map(s => `
     <div class="strat-card" data-id="${esc(s.id)}">
       <div class="sc-title">${esc(s.title)}</div>
@@ -1899,11 +1926,123 @@ document.getElementById('stratCards').addEventListener('click', e => {
   const card = e.target.closest('.strat-card');
   if (card) showStrategy(card.dataset.id);
 });
+document.getElementById('liveCards').addEventListener('click', e => {
+  const card = e.target.closest('.strat-card');
+  if (card && card.dataset.live) showLiveStrategy(card.dataset.live);
+});
+
+// ---------- live strategies: the configs Athena ACTUALLY trades ----------
+function renderLiveStrategies() {
+  const wrap = document.getElementById('liveCards');
+  if (!wrap) return;
+  const pc = paperCache;
+  const cfgs = (pc && pc.configs) || [];
+  const withPos = cfgs.filter(c =>
+    (pc.open || []).some(o => o.cfg_id === c.id)).length;
+  const meta = document.getElementById('liveMeta');
+  if (meta) meta.textContent = cfgs.length
+    ? `${cfgs.length} configs · ${withPos} with positions` : '';
+  wrap.innerHTML = cfgs.map(cf => {
+    const opens = (pc.open || []).filter(o => o.cfg_id === cf.id);
+    const trades = (pc.recent_trades || []).filter(t => t.cfg_id === cf.id);
+    const lastNet = trades.length ? Number(trades[0].net) : null;
+    return `<div class="strat-card" data-live="${esc(cf.id)}">
+      <div class="sc-title"><span class="live-dot">●</span>${esc(cf.label || cf.id)}</div>
+      <div class="sc-src">${esc(cf.producer)} · ${cf.horizon}h · k=${cf.k} · gate:${esc(cf.gate || 'none')}</div>
+      <div class="sc-tags"><span class="tag">${esc(cf.kind || '—')}</span>
+        <span class="tag">${esc(cf.pair)}</span>
+        ${opens.length ? `<span class="tag">${opens.length} open</span>` : ''}</div>
+      <div class="sc-date">${trades.length
+        ? `last trade ${lastNet >= 0 ? '+' : ''}${num(lastNet)}`
+        : 'no recent trades'}</div>
+    </div>`;
+  }).join('') || '<div class="dim" style="font-size:12.5px">no configs loaded</div>';
+}
+
+function showLiveStrategy(id) {
+  const pc = paperCache || {};
+  const cf = (pc.configs || []).find(c => c.id === id);
+  if (!cf) return;
+  stratView = 'detail';
+  const opens = (pc.open || []).filter(o => o.cfg_id === id);
+  const trades = (pc.recent_trades || []).filter(t => t.cfg_id === id);
+  const d = document.getElementById('stratDetail');
+  d.innerHTML = `
+    <div class="controls" style="margin-bottom:4px">
+      <button class="hbtn" id="sdBack">← Back</button>
+      <span class="dim" style="font-size:11.5px;align-self:center">system strategy · config/paper.yaml</span>
+    </div>
+    <div class="sd-title"><span class="live-dot">●</span>${esc(cf.label || cf.id)}</div>
+    <div class="sc-tags">
+      <span class="tag">${esc(cf.kind || '—')}</span>
+      <span class="tag">${esc(cf.pair)}</span>
+      <span class="tag">${esc(cf.producer)}</span>
+      <span class="tag">${cf.horizon}h horizon</span>
+      <span class="tag">k=${cf.k}</span>
+      <span class="tag">gate: ${esc(cf.gate || 'none')}</span>
+    </div>
+    <div class="sd-notes">${opens.length
+      ? 'Open position:\n' + opens.map(o =>
+          `${labelFor(o.pair)} · qty ${Number(o.qty).toFixed(4)} · entry ${num(o.entry_px)}` +
+          ` · now ${o.now_px != null ? num(o.now_px) : '–'}` +
+          ` · unreal ${o.unreal != null ? num(o.unreal) : '–'}`).join('\n')
+      : 'No open position right now.'}</div>
+    <div class="sd-meta">recent trades: ${trades.length
+      ? trades.slice(0, 3).map(t =>
+          `${(t.closed || '').slice(5, 16)} ${num(t.net)} (${esc(t.reason || '')})`).join(' · ')
+      : 'none in the last window'}</div>`;
+  d.querySelector('#sdBack').addEventListener('click', () => {
+    stratView = 'grid';
+    renderStrategies();
+  });
+  renderStrategies();
+}
+
+// ---------- processes panel (Activity): the loops that were never visible ----------
+function ago(ts) {
+  if (!ts) return '—';
+  const s = (Date.now() - new Date(ts).getTime()) / 1000;
+  if (!isFinite(s) || s < 0) return '—';
+  if (s < 60) return Math.round(s) + 's ago';
+  if (s < 3600) return Math.round(s / 60) + 'm ago';
+  return Math.round(s / 3600) + 'h ago';
+}
+
+function renderProcesses() {
+  const box = document.getElementById('procCards');
+  if (!box) return;
+  const st = statusCache || {};
+  const pc = paperCache || {};
+  const ready = (st.verdicts && st.verdicts.readiness) || {};
+  const n = k => hunterCounts[k] || 0;
+  const notify = st.notify || {};
+  const assessed = n('assessed_take') + n('assessed_watch') + n('assessed_reject');
+  box.innerHTML = `
+    <div class="card"><div class="k">heartbeat</div>
+      <div class="v" style="font-size:17px">${ago(lastHeartbeatTs)}</div>
+      <div class="s">daemon tick · journal · kill/pause · LLM exit gate</div></div>
+    <div class="card"><div class="k">scout</div>
+      <div class="v" style="font-size:17px">${assessed} assessed</div>
+      <div class="s">${n('safety_fail')} safety vetoes · hunt loop</div></div>
+    <div class="card"><div class="k">paper engine</div>
+      <div class="v" style="font-size:17px">${(pc.open || []).length} open</div>
+      <div class="s">${(pc.configs || []).length} configs · last bar ${pc.last_bar ? pc.last_bar.slice(5, 16) : '—'}</div></div>
+    <div class="card"><div class="k">copy pipeline</div>
+      <div class="v" style="font-size:17px">${copyFetchedAt ? ago(copyFetchedAt) : 'never'}</div>
+      <div class="s">FomoTop scorecard fetch</div></div>
+    <div class="card"><div class="k">notify</div>
+      <div class="v" style="font-size:17px">${!notify.enabled ? 'off' : notify.live ? 'LIVE' : 'dry-run'}</div>
+      <div class="s">trade / kill / hunt alerts</div></div>
+    <div class="card"><div class="k">readiness</div>
+      <div class="v" style="font-size:15px">${esc(ready.verdict || '–')}</div>
+      <div class="s">${esc(ready.candidate || 'report-driven · bench runs offline')}</div></div>`;
+}
 
 // ---------- copy pipeline (scorecard + mirror reports) ----------
 async function loadCopy() {
   try {
     const c = await api('/api/copy');
+    copyFetchedAt = c.fetched_at || null;
     document.getElementById('copyMeta').textContent = c.fetched_at
       ? `scorecard ${String(c.fetched_at).slice(0, 10)} · ${c.total} tracked`
       : 'no scorecard yet — run: copy --fetch';
@@ -1926,6 +2065,7 @@ async function loadHunter() {
   try {
     const h = await api('/api/hunter');
     const c = h.counts || {}, n = k => c[k] || 0;
+    hunterCounts = c;
     document.getElementById('hunterCards').innerHTML =
       `<div class="card"><div class="k">takes</div><div class="v">${n('assessed_take')}</div><div class="s">gate-eligible</div></div>` +
       `<div class="card"><div class="k">watch</div><div class="v">${n('assessed_watch')}</div><div class="s">keep hunting</div></div>` +
@@ -1956,6 +2096,7 @@ async function refresh() {
     offlineNoted = false;
     renderStatus(s); renderFeed(ev);
     loadRoster(); loadPaper(); loadCopy(); loadHunter(); loadStrategies(); // own try/catch inside — never fails the refresh
+    renderProcesses();   // uses whatever the loaders have cached (refreshes next tick)
   } catch (e) {
     const dot = document.getElementById('statusDot');
     dot.className = 'sdot mid'; dot.title = 'OFFLINE';
