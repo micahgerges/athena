@@ -34,7 +34,7 @@
   body.side-hidden #sidebar, body.side-hidden .side-drag { display: none; }
   #sideShow, #rightShow {
     display: none; position: fixed; top: 10px; z-index: 30;
-    background: var(--card); border: 1px solid var(--line); color: var(--dim);
+    background: var(--bg); border: 1px solid var(--line); color: var(--dim);
     border-radius: 8px; padding: 4px 9px; cursor: pointer;
     font-family: inherit; font-size: 13px;
   }
@@ -159,7 +159,7 @@
   .acct-menu {
     position: absolute; bottom: calc(100% + 8px); left: 0; min-width: 300px;
     max-height: calc(100vh - 110px); overflow-y: auto;
-    background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+    background: var(--bg); border: 1px solid var(--line); border-radius: 10px;
     padding: 5px; box-shadow: 0 12px 32px rgba(0,0,0,.5); z-index: 40;
   }
   .menu-label { padding: 6px 9px 2px; font-size: 11px; color: var(--dim); }
@@ -200,7 +200,7 @@
     padding: 4px 12px; border-radius: 999px; border: 1px solid transparent;
   }
   .hbtn {
-    background: var(--card); border: 1px solid var(--line); color: var(--txt);
+    background: var(--bg); border: 1px solid var(--line); color: var(--txt);
     font-size: 12px; font-weight: 600; font-family: inherit;
     padding: 4px 10px; border-radius: 8px; cursor: pointer;
   }
@@ -213,9 +213,19 @@
   .pill.paused { background: rgba(217,164,65,.12);  color: var(--amber); border-color: rgba(217,164,65,.4); }
   .pill.killed { background: rgba(229,72,77,.15);  color: var(--red);   border-color: rgba(229,72,77,.5); animation: blink 1.2s infinite; }
   @keyframes blink { 50% { opacity: .55; } }
-  main { padding: 18px 20px 40px; max-width: 1100px; margin: 0 auto; }
+  /* restored top bar — carries the ACTIVE view's title + meta strip */
+  header {
+    display: flex; align-items: baseline; gap: 12px; height: 49px;
+    padding: 0 24px; border-bottom: 1px solid var(--line);
+    background: var(--bg); position: sticky; top: 0; z-index: 5;
+    overflow: hidden;
+  }
+  #tbTitle { font-family: var(--font-serif); font-size: 16.5px;
+             font-weight: 600; color: var(--txt); white-space: nowrap; }
+  .vmeta { display: none; }   /* showView reveals only the active one */
+  main { padding: 18px 24px 40px; }   /* full width: rail to rail */
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .card { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
   .card .k { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: 1px; }
   .card .v { font-size: 22px; font-weight: 650; margin-top: 4px; font-variant-numeric: tabular-nums; }
   .card .s { color: var(--dim); font-size: 11px; margin-top: 2px; }
@@ -225,20 +235,20 @@
   h2 { font-family: var(--font-serif); font-size: 15.5px; font-weight: 600;
        color: var(--dim); margin: 22px 0 8px; }
   .limits { display: flex; flex-wrap: wrap; gap: 8px; }
-  .chip { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; color: var(--txt); }
+  .chip { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; color: var(--txt); }
   .chip b { color: var(--txt); font-weight: 650; }
   .controls { display: flex; flex-wrap: wrap; gap: 10px; }
   button {
-    background: #30302e; color: var(--txt); border: 1px solid var(--line);
+    background: var(--bg); color: var(--txt); border: 1px solid var(--line);
     border-radius: 8px; padding: 9px 16px; font-size: 13px; font-weight: 600; cursor: pointer;
     font-family: inherit;   /* mono, like all regular text */
   }
   button:hover { border-color: var(--blue); }
   button.danger { background: rgba(229,72,77,.12); border-color: rgba(229,72,77,.45); color: #eba39b; }
   button.warn   { background: rgba(217,164,65,.10); border-color: rgba(217,164,65,.4);  color: #e0977f; }
-  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  table { width: 100%; border-collapse: collapse; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
   th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); font-size: 12px; vertical-align: top; }
-  th { color: var(--dim); text-transform: uppercase; font-size: 10px; letter-spacing: 1px; background: #1f1e1d; }
+  th { color: var(--dim); text-transform: uppercase; font-size: 10px; letter-spacing: 1px; background: var(--bg); }
   tr:last-child td { border-bottom: 0; }
   td.kind { color: var(--blue); font-weight: 600; white-space: nowrap; }
   td.ts { color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -256,7 +266,7 @@
      (serif messages, subtle user cards), input is a bottom pill with a
      disclaimer under it — no bubbles flying around */
   #view-chat.active { display: flex; flex-direction: column;
-                      min-height: calc(100vh - 58px); }  /* main padding */
+                      min-height: calc(100vh - 107px); }  /* header + main padding */
   .chat { flex: 1 1 0; min-height: 0; overflow-y: auto;
           display: flex; flex-direction: column; gap: 18px;
           padding: 6px 2px 14px; }
@@ -264,7 +274,8 @@
           display: flex; flex-direction: column; gap: 7px; }
   .cmsg { white-space: pre-wrap; word-break: break-word;
           font-family: var(--font-serif); font-size: 15px; line-height: 1.62; }
-  .cmsg.user { background: var(--card); border-radius: 14px; padding: 12px 16px; }
+  .cmsg.user { background: var(--bg); border: 1px solid var(--line);
+               border-radius: 14px; padding: 12px 16px; }
   .cmsg.assistant { color: var(--txt); padding: 0 4px; }
   .cmsg.sys { color: var(--dim); font-family: var(--font-mono); font-size: 12px;
               text-align: center; }
@@ -276,7 +287,7 @@
                  font-family: var(--font-mono); }
   .cact button:hover { color: var(--txt); background: var(--hover); }
   .chatbar { display: flex; align-items: center; gap: 6px; max-width: 760px;
-             width: 100%; margin: 0 auto; background: var(--card);
+             width: 100%; margin: 0 auto; background: var(--bg);
              border: 1px solid var(--line); border-radius: 26px;
              padding: 5px 6px 5px 18px; }
   #chatIn { flex: 1; background: none; border: none; color: var(--txt);
@@ -295,7 +306,7 @@
   .chip.active { border-color: var(--line); color: var(--txt); background: var(--hover); }
   .chip.click { cursor: pointer; }
   .chip.click:hover { border-color: var(--dim); }
-  #chartBox { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 6px; position: relative; }
+  #chartBox { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 6px; position: relative; }
   #chart { width: 100%; height: 400px; }
   #chartNote { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--dim); font-size: 13px; pointer-events: none; }
   /* position card floating over the TradingView iframe (TV's free embed
@@ -394,9 +405,17 @@
   <div class="limits" id="limits"></div>
 </aside>
 <button id="rightShow" title="Show overview panel">«</button>
+<header id="topbar">
+  <span id="tbTitle">Chart</span>
+  <span class="tv vmeta" data-view="chart" id="chartMeta"></span>
+  <span class="tv vmeta" data-view="trading" id="paperMeta">live feed · simulated fills</span>
+  <span class="tv vmeta" data-view="hunter" id="hunterMeta">scout → safety → mimo assess</span>
+  <span class="tv vmeta" data-view="models" id="rosterMeta"></span>
+  <span class="tv vmeta" data-view="intel" id="copyMeta">keyless · trust prior</span>
+  <span class="tv vmeta" data-view="chat" id="chatMeta">read-only · grounded in the journal · mimo</span>
+</header>
 <main>
-  <section class="view" id="view-models">
-  <h2>Every AI &amp; model <span class="tv" id="rosterMeta"></span></h2>
+  <section class="view" id="view-models" data-title="Every AI &amp; model">
   <div class="limits" id="modelKinds" style="margin-bottom:8px"></div>
   <table>
     <thead><tr>
@@ -407,9 +426,8 @@
   </table>
   </section>
 
-  <section class="view" id="view-chart">
-  <h2>Market chart <span class="tv" id="chartMeta"></span></h2>
-  <div class="limits" id="pairBtns" style="margin-bottom:8px"></div>
+  <section class="view" id="view-chart" data-title="Market chart">
+    <div id="pairBtns" class="limits" style="margin-bottom:8px"></div>
   <div class="limits" id="toolsBar" style="display:none;margin-bottom:8px">
     <span class="chip" style="border:none;background:transparent;color:var(--dim)">draw:</span>
     <span class="chip click" data-tool="ray">trend</span>
@@ -434,8 +452,7 @@
   </div>
   </section>
 
-  <section class="view" id="view-chat">
-  <h2>Chat <span class="tv" id="chatMeta">read-only · grounded in the journal · mimo</span></h2>
+  <section class="view" id="view-chat" data-title="Chat">
   <div class="chat" id="chatMsgs"><div class="cmsg sys">Connecting…</div></div>
   <div class="chatbar">
     <input id="chatIn" maxlength="4000"
@@ -446,8 +463,7 @@
   <div class="chat-note">Athena is AI and can make mistakes. Please double-check responses.</div>
   </section>
 
-  <section class="view" id="view-trading">
-  <h2>Paper trading <span class="tv" id="paperMeta">live feed · simulated fills</span></h2>
+  <section class="view" id="view-trading" data-title="Paper trading">
   <div class="grid" id="paperCards"><div class="card"><div class="v">–</div></div></div>
   <table style="margin-top:8px">
     <thead><tr><th>config</th><th>pair</th><th>qty</th><th>entry</th><th>now</th><th>unreal $</th><th>unreal %</th><th>age</th></tr></thead>
@@ -460,8 +476,7 @@
   <div class="grid" id="paperStats" style="margin-top:8px"><div class="card"><div class="v">–</div></div></div>
   </section>
 
-  <section class="view" id="view-hunter">
-  <h2>Hunter <span class="tv" id="hunterMeta">scout → safety → mimo assess</span></h2>
+  <section class="view" id="view-hunter" data-title="Hunter">
   <div class="grid" id="hunterCards"><div class="card"><div class="v">–</div></div></div>
   <table style="margin-top:8px">
     <thead><tr><th>age</th><th>coin</th><th>verdict</th><th>conviction</th><th>size×</th><th>why</th></tr></thead>
@@ -469,18 +484,16 @@
   </table>
   </section>
 
-  <section class="view" id="view-intel">
-  <h2>Copy pipeline <span class="tv" id="copyMeta">keyless · trust prior</span></h2>
+  <section class="view" id="view-intel" data-title="Copy pipeline">
   <div class="grid" id="copyCards"><div class="card"><div class="v">–</div></div></div>
   <table style="margin-top:8px">
     <thead><tr><th>#</th><th>trader</th><th>win%</th><th>picks</th><th>trust</th><th>roi-bot%</th></tr></thead>
     <tbody id="copyTop"><tr><td colspan="6" class="ts">loading…</td></tr></tbody>
   </table>
-  <pre id="copyMirror" style="background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:12px;overflow-x:auto;margin-top:8px;white-space:pre-wrap"></pre>
+  <pre id="copyMirror" style="background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:12px;overflow-x:auto;margin-top:8px;white-space:pre-wrap"></pre>
   </section>
 
-  <section class="view" id="view-activity">
-  <h2>Event feed</h2>
+  <section class="view" id="view-activity" data-title="Event feed">
   <table>
     <thead><tr><th>time (UTC)</th><th>kind</th><th>correlation</th><th>payload</th></tr></thead>
     <tbody id="feed"><tr><td colspan="4" class="ts">loading…</td></tr></tbody>
@@ -1385,6 +1398,11 @@ function showView(v) {
   if (!valid.includes(v)) v = 'chart';
   currentView = v;
   localStorage.setItem('athena_view', v);
+  // top bar carries this view's title + meta strip
+  const sec = document.getElementById('view-' + v);
+  document.getElementById('tbTitle').textContent = (sec && sec.dataset.title) || '';
+  document.querySelectorAll('.vmeta').forEach(m =>
+    m.style.display = m.dataset.view === v ? '' : 'none');
   document.querySelectorAll('.view').forEach(s =>
     s.classList.toggle('active', s.id === 'view-' + v));
   document.querySelectorAll('.nav-item').forEach(n =>
