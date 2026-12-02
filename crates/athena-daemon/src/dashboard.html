@@ -25,9 +25,42 @@
   body {
     margin: 0; background: var(--bg); color: var(--txt);
     font: 14px/1.45 var(--font-mono);   /* regular text = terminal */
-    padding-left: var(--side-w);   /* left nav rail (Claude-style) */
+    padding-left: var(--side-w);        /* left nav rail (Claude-style) */
+    padding-right: 300px;               /* right overview rail */
   }
   body.dragging { user-select: none; cursor: col-resize; }
+  /* ---------- hideable rails ---------- */
+  body.side-hidden { padding-left: 0; }
+  body.side-hidden #sidebar, body.side-hidden .side-drag { display: none; }
+  #sideShow, #rightShow {
+    display: none; position: fixed; top: 10px; z-index: 30;
+    background: var(--card); border: 1px solid var(--line); color: var(--dim);
+    border-radius: 8px; padding: 4px 9px; cursor: pointer;
+    font-family: inherit; font-size: 13px;
+  }
+  #sideShow { left: 10px; }
+  #rightShow { right: 10px; }
+  #sideShow:hover, #rightShow:hover { color: var(--txt); background: var(--hover); }
+  body.side-hidden #sideShow { display: block; }
+  /* right rail = the Overview content (replaces the tab) */
+  #rightbar {
+    position: fixed; right: 0; top: 0; bottom: 0; width: 300px;
+    background: var(--bg); border-left: 1px solid var(--line);
+    overflow-y: auto; padding: 14px 12px 30px; z-index: 19;
+  }
+  body.right-hidden { padding-right: 0; }
+  body.right-hidden #rightbar { display: none; }
+  body.right-hidden #rightShow { display: block; }
+  .rb-head {
+    display: flex; align-items: center; justify-content: space-between;
+    font-family: var(--font-serif); font-size: 15.5px; font-weight: 600;
+    color: var(--dim); margin-bottom: 12px;
+  }
+  .rb-head button {
+    background: none; border: none; color: var(--muted); cursor: pointer;
+    font-size: 15px; padding: 2px 7px; border-radius: 6px; font-family: inherit;
+  }
+  .rb-head button:hover { color: var(--txt); background: var(--hover); }
   /* ---------- left sidebar ---------- */
   #sidebar {
     position: fixed; left: 0; top: 0; bottom: 0; width: var(--side-w); z-index: 20;
@@ -48,7 +81,13 @@
     font-family: var(--font-serif);
     font-size: 21px; letter-spacing: .3px; font-weight: 600;
     color: var(--txt); padding: 0 8px 16px;
+    display: flex; align-items: center; justify-content: space-between;
   }
+  .rail-btn {
+    background: none; border: none; color: var(--muted); cursor: pointer;
+    font-size: 14px; padding: 0 5px; font-family: inherit; line-height: 1;
+  }
+  .rail-btn:hover { color: var(--txt); }
   /* Claude's selection style: a subtle rounded surface — text stays cream,
      no accent color, no left bar */
   .nav-item {
@@ -107,11 +146,34 @@
   .gh-link:hover { color: var(--txt); background: var(--hover); }
   .gh-link svg { display: block; }
   .acct-menu {
-    position: absolute; bottom: calc(100% + 8px); left: 0; min-width: 215px;
+    position: absolute; bottom: calc(100% + 8px); left: 0; min-width: 300px;
+    max-height: calc(100vh - 110px); overflow-y: auto;
     background: var(--card); border: 1px solid var(--line); border-radius: 10px;
     padding: 5px; box-shadow: 0 12px 32px rgba(0,0,0,.5); z-index: 40;
   }
   .menu-label { padding: 6px 9px 2px; font-size: 11px; color: var(--dim); }
+  /* controls + toggles inside the settings menu (ex-top-bar) */
+  .ctl-row { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 7px 7px; }
+  .ctl-row .pill { font-size: 11px; padding: 3px 10px; }
+  .switch-row {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; padding: 8px 9px; font-size: 13px; color: var(--txt);
+  }
+  .switch-row .dim { color: var(--dim); font-size: 11.5px; }
+  .sw {
+    position: relative; width: 34px; height: 18px; border-radius: 999px;
+    background: var(--line); border: 1px solid var(--line); cursor: pointer;
+    flex: none; transition: background .15s;
+  }
+  .sw::after {
+    content: ""; position: absolute; top: 2px; left: 2px;
+    width: 12px; height: 12px; border-radius: 50%;
+    background: var(--muted); transition: left .15s, background .15s;
+  }
+  .sw.on { background: rgba(63,185,111,.25); border-color: rgba(63,185,111,.5); }
+  .sw.on::after { left: 17px; background: var(--green); }
+  .sw.locked { opacity: .55; cursor: not-allowed; }
+  .sw.disabled { opacity: .4; cursor: not-allowed; }
   .menu-item {
     padding: 7px 9px; border-radius: 7px; font-size: 13px; color: var(--txt);
     cursor: pointer; user-select: none;
@@ -122,18 +184,10 @@
   /* ---------- views (one visible at a time) ---------- */
   .view { display: none; }
   .view.active { display: block; }
-  header {
-    display: flex; align-items: center; gap: 14px; padding: 12px 20px;
-    border-bottom: 1px solid var(--line); background: var(--bg);
-    position: sticky; top: 0; z-index: 5;
-  }
-  .badge { font-size: 11px; color: var(--dim); border: 1px solid var(--line); padding: 2px 8px; border-radius: 999px; }
   .pill {
     font-weight: 700; font-size: 12.5px; letter-spacing: 1px;
     padding: 4px 12px; border-radius: 999px; border: 1px solid transparent;
   }
-  /* top-bar controls, next to the pill (moved from the Activity view) */
-  .hctl { display: flex; align-items: center; gap: 6px; margin-left: auto; }
   .hbtn {
     background: var(--card); border: 1px solid var(--line); color: var(--txt);
     font-size: 12px; font-weight: 600; font-family: inherit;
@@ -250,8 +304,9 @@
 <body>
 <nav id="sidebar">
   <div class="side-drag" id="sideDrag" title="drag to resize"></div>
-  <div class="side-title">Athena</div>
-  <a class="nav-item" data-view="overview">Overview</a>
+  <div class="side-title">Athena
+    <button class="rail-btn" id="sideHide" title="Hide sidebar">«</button>
+  </div>
   <a class="nav-item" data-view="chart">Chart</a>
   <a class="nav-item" data-view="trading">Trading</a>
   <a class="nav-item" data-view="models">Models</a>
@@ -275,6 +330,28 @@
     </a>
     <div class="acct-menu" id="acctMenu" style="display:none">
       <div class="menu-label">Settings</div>
+      <div class="ctl-row">
+        <span class="pill armed" id="pill">…</span>
+      </div>
+      <div class="ctl-row">
+        <button class="hbtn warn" onclick="act('pause')">Pause</button>
+        <button class="hbtn" onclick="act('resume')">Resume</button>
+        <button class="hbtn danger" onclick="act('kill')">KILL</button>
+        <button class="hbtn" onclick="act('rearm')">Re-arm</button>
+        <button class="hbtn" onclick="act('notify')">Test alert</button>
+      </div>
+      <div class="menu-label">Mode</div>
+      <div class="switch-row">
+        <span>Paper mode <span class="dim">· M0.5 · locked</span></span>
+        <span class="sw on locked" role="switch" aria-checked="true"
+              title="Locks until the readiness gate passes (M4 = $50 real, majors only)"></span>
+      </div>
+      <div class="switch-row">
+        <span>Notify alerts <span class="dim" id="notifyState">…</span></span>
+        <span class="sw" id="notifySw" role="switch" aria-checked="false"
+              title="LIVE = alerts actually send · dry-run = log only"></span>
+      </div>
+      <div class="menu-sep"></div>
       <div class="menu-item" id="miToken">Dashboard token…</div>
       <div class="menu-label">Chart engine</div>
       <div class="menu-item" data-engine="self">Self-hosted</div>
@@ -286,20 +363,11 @@
     </div>
   </div>
 </nav>
-<header>
-  <span class="badge">M0.5 · paper mode</span>
-  <span class="badge" id="notifyBadge">notify: …</span>
-  <div class="hctl">
-    <button class="hbtn warn" onclick="act('pause')">Pause</button>
-    <button class="hbtn" onclick="act('resume')">Resume</button>
-    <button class="hbtn danger" onclick="act('kill')">KILL</button>
-    <button class="hbtn" onclick="act('rearm')">Re-arm</button>
-    <button class="hbtn" onclick="act('notify')">Test alert</button>
-    <span class="pill armed" id="pill">…</span>
+<button id="sideShow" title="Show sidebar">»</button>
+<aside id="rightbar">
+  <div class="rb-head">Overview
+    <button id="rightHide" title="Hide panel">»</button>
   </div>
-</header>
-<main>
-  <section class="view" id="view-overview">
   <div class="grid" id="cards">
     <div class="card"><div class="k">HWM equity</div><div class="v" id="hwm">–</div><div class="s">state.json until M3 reconcile</div></div>
     <div class="card"><div class="k">Daily PnL</div><div class="v" id="pnl">–</div><div class="s" id="pnlSub">UTC day</div></div>
@@ -311,8 +379,9 @@
 
   <h2>Risk envelope <span class="locknote" id="lockNote"></span></h2>
   <div class="limits" id="limits"></div>
-  </section>
-
+</aside>
+<button id="rightShow" title="Show overview panel">«</button>
+<main>
   <section class="view" id="view-models">
   <h2>Every AI &amp; model <span class="tv" id="rosterMeta"></span></h2>
   <div class="limits" id="modelKinds" style="margin-bottom:8px"></div>
@@ -957,8 +1026,17 @@ function renderStatus(s) {
     ? v.pbo.map(p => `${p.pair} ${p.pbo}`).join(' · ') : '–';
   document.getElementById('events').textContent = s.journal_events;
 
-  const n = document.getElementById('notifyBadge');
-  n.textContent = 'notify: ' + (s.notify.enabled ? (s.notify.live ? 'LIVE' : 'dry-run') : 'off');
+  const nOn = s.notify.enabled, nLive = s.notify.live;
+  notifyCache = s.notify;
+  const nsw = document.getElementById('notifySw');
+  nsw.classList.toggle('on', nOn && nLive);
+  nsw.classList.toggle('disabled', !nOn);
+  nsw.setAttribute('aria-checked', String(nOn && nLive));
+  nsw.title = !nOn ? 'disabled in notifications.yaml'
+            : (nLive ? 'LIVE — alerts actually send (click: dry-run)'
+                     : 'dry-run — log only (click: go LIVE)');
+  document.getElementById('notifyState').textContent =
+    !nOn ? '· off (config)' : (nLive ? '· LIVE' : '· dry-run');
 
   document.getElementById('lockNote').textContent =
     s.controls_locked ? '— controls LOCKED (no token configured)' : '';
@@ -1251,14 +1329,18 @@ async function loadHunter() {
   } catch (e) { console.error('hunter', e); }
 }
 
+let offlineNoted = false;
 async function refresh() {
   try {
     const [s, ev] = await Promise.all([api('/api/status'), api('/api/events?limit=40')]);
+    offlineNoted = false;
     renderStatus(s); renderFeed(ev);
     loadRoster(); loadPaper(); loadCopy(); loadHunter(); // own try/catch inside — never fails the refresh
   } catch (e) {
     document.getElementById('pill').className = 'pill killed';
     document.getElementById('pill').textContent = 'OFFLINE';
+    document.getElementById('acctMenu').style.display = 'block'; // pill lives here now
+    if (!offlineNoted) { offlineNoted = true; setSideHidden(false); } // make it VISIBLE once
     console.error(e);
   }
 }
@@ -1282,10 +1364,10 @@ async function act(name) {
 }
 
 // ---------- left-nav view switching (Claude-style rail) ----------
-let currentView = 'overview';
+let currentView = 'chart';
 function showView(v) {
-  const valid = ['overview', 'chart', 'trading', 'models', 'chat', 'intel', 'activity'];
-  if (!valid.includes(v)) v = 'overview';
+  const valid = ['chart', 'trading', 'models', 'chat', 'intel', 'activity'];
+  if (!valid.includes(v)) v = 'chart';
   currentView = v;
   localStorage.setItem('athena_view', v);
   document.querySelectorAll('.view').forEach(s =>
@@ -1303,7 +1385,7 @@ function showView(v) {
 document.querySelectorAll('.nav-item').forEach(n => {
   n.addEventListener('click', () => showView(n.dataset.view));
 });
-showView(localStorage.getItem('athena_view') || 'overview');
+showView(localStorage.getItem('athena_view') || 'chart');
 
 // ---------- resizable rail (drag the edge; width persists) ----------
 (function initSideResize() {
@@ -1389,6 +1471,37 @@ function syncEngineMenu() {
     menu.style.display = 'none';
   });
 })();
+
+// ---------- settings toggles + hideable rails ----------
+let notifyCache = null;
+document.querySelector('.sw.locked').addEventListener('click', () =>
+  alert('Paper mode locks until the readiness gate passes.\n' +
+        'M4 = $50 real, majors only — the gate is absolute.'));
+document.getElementById('notifySw').addEventListener('click', async () => {
+  if (!notifyCache || !notifyCache.enabled) return;
+  try {
+    await api('/api/notify', { method: 'POST',
+      body: JSON.stringify({ live: !notifyCache.live }) });
+    refresh();
+  } catch (e) { alert(String(e.message || e)); }
+});
+
+function setSideHidden(hide) {
+  document.body.classList.toggle('side-hidden', hide);
+  localStorage.setItem('athena_side_hidden', hide ? '1' : '');
+  try { if (kc) kc.resize(); } catch (e) {}
+}
+function setRightHidden(hide) {
+  document.body.classList.toggle('right-hidden', hide);
+  localStorage.setItem('athena_right_hidden', hide ? '1' : '');
+  try { if (kc) kc.resize(); } catch (e) {}
+}
+document.getElementById('sideHide').addEventListener('click', () => setSideHidden(true));
+document.getElementById('sideShow').addEventListener('click', () => setSideHidden(false));
+document.getElementById('rightHide').addEventListener('click', () => setRightHidden(true));
+document.getElementById('rightShow').addEventListener('click', () => setRightHidden(false));
+if (localStorage.getItem('athena_side_hidden')) setSideHidden(true);
+if (localStorage.getItem('athena_right_hidden')) setRightHidden(true);
 
 initChart();
 refresh();

@@ -82,7 +82,8 @@ enum Cmd {
         #[arg(long, default_value_t = 30)]
         interval: u64,
     },
-    /// Send a test notification (dry-run unless data/notify.live exists).
+    /// Send a test notification (dry-run unless data/notify.live exists),
+    /// or toggle LIVE mode with body {"live": bool} (settings switch).
     Notify {
         #[arg(long)]
         message: String,
@@ -858,6 +859,22 @@ async fn h_notify(
         Ok(c) => c,
         Err(e) => return e.into_response(),
     };
+    // toggle LIVE alerts: existence of notify.live = live (settings switch)
+    if let Some(live) = body.get("live").and_then(|v| v.as_bool()) {
+        let p = std::path::Path::new(&ctx.notify.live_path);
+        if live {
+            if let Err(e) = std::fs::write(p, "set by dashboard") {
+                return (StatusCode::CONFLICT, format!("set live: {e}")).into_response();
+            }
+            return ctl_ok(json!({ "ok": true, "live": true }));
+        }
+        match std::fs::remove_file(p) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return (StatusCode::CONFLICT, format!("clear live: {e}")).into_response(),
+        }
+        return ctl_ok(json!({ "ok": true, "live": false }));
+    }
     let message = body
         .get("message")
         .and_then(|v| v.as_str())
