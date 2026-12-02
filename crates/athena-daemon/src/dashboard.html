@@ -246,7 +246,11 @@
   button:hover { border-color: var(--blue); }
   button.danger { background: rgba(229,72,77,.12); border-color: rgba(229,72,77,.45); color: #eba39b; }
   button.warn   { background: rgba(217,164,65,.10); border-color: rgba(217,164,65,.4);  color: #e0977f; }
-  table { width: 100%; border-collapse: collapse; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  /* border-collapse:separate — collapse silently kills border-radius,
+     so the tables never looked rounded like the other widgets */
+  table { width: 100%; border-collapse: separate; border-spacing: 0;
+          background: var(--bg); border: 1px solid var(--line);
+          border-radius: 10px; overflow: hidden; }
   th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line);
            font-size: 12px; vertical-align: top; overflow-wrap: anywhere; }
   th { color: var(--dim); text-transform: uppercase; font-size: 10px; letter-spacing: 1px; background: var(--bg); }
@@ -330,7 +334,6 @@
   <div class="side-title">Athena
     <button class="rail-btn" id="sideHide" title="Hide sidebar">«</button>
   </div>
-  <a class="nav-item" data-view="chart">Chart</a>
   <a class="nav-item" data-view="trading">Trading</a>
   <a class="nav-item" data-view="hunter">Hunter</a>
   <a class="nav-item" data-view="models">Models</a>
@@ -408,7 +411,7 @@
 <button id="rightShow" title="Show overview panel">«</button>
 <header id="topbar">
   <span id="tbTitle">Chart</span>
-  <span class="tv vmeta" data-view="chart" id="chartMeta"></span>
+  <span class="tv vmeta" data-view="trading" id="chartMeta"></span>
   <span class="tv vmeta" data-view="trading" id="paperMeta">live feed · simulated fills</span>
   <span class="tv vmeta" data-view="hunter" id="hunterMeta">scout → safety → mimo assess</span>
   <span class="tv vmeta" data-view="models" id="rosterMeta"></span>
@@ -427,7 +430,18 @@
   </table>
   </section>
 
-  <section class="view" id="view-chart" data-title="Market chart">
+  <section class="view" id="view-chat" data-title="Chat">
+  <div class="chat" id="chatMsgs"><div class="cmsg sys">Connecting…</div></div>
+  <div class="chatbar">
+    <input id="chatIn" maxlength="4000"
+           placeholder="Ask about trials, readiness, why kronos was demoted…"
+           onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChat();}">
+    <button id="chatBtn" onclick="sendChat()" title="Send (Enter)">↑</button>
+  </div>
+  <div class="chat-note">Athena is AI and can make mistakes. Please double-check responses.</div>
+  </section>
+
+  <section class="view" id="view-trading" data-title="Trading">
     <div id="pairBtns" class="limits" style="margin-bottom:8px"></div>
   <div class="limits" id="toolsBar" style="display:none;margin-bottom:8px">
     <span class="chip" style="border:none;background:transparent;color:var(--dim)">draw:</span>
@@ -451,20 +465,8 @@
     <div id="tvPos"></div>
     <div id="chartNote"></div>
   </div>
-  </section>
 
-  <section class="view" id="view-chat" data-title="Chat">
-  <div class="chat" id="chatMsgs"><div class="cmsg sys">Connecting…</div></div>
-  <div class="chatbar">
-    <input id="chatIn" maxlength="4000"
-           placeholder="Ask about trials, readiness, why kronos was demoted…"
-           onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChat();}">
-    <button id="chatBtn" onclick="sendChat()" title="Send (Enter)">↑</button>
-  </div>
-  <div class="chat-note">Athena is AI and can make mistakes. Please double-check responses.</div>
-  </section>
-
-  <section class="view" id="view-trading" data-title="Paper trading">
+  <h2>Paper trading</h2>
   <div class="grid" id="paperCards"><div class="card"><div class="v">–</div></div></div>
   <table style="margin-top:8px">
     <thead><tr><th>config</th><th>pair</th><th>qty</th><th>entry</th><th>now</th><th>unreal $</th><th>unreal %</th><th>age</th></tr></thead>
@@ -1393,10 +1395,10 @@ async function act(name) {
 }
 
 // ---------- left-nav view switching (Claude-style rail) ----------
-let currentView = 'chart';
+let currentView = 'trading';
 function showView(v) {
-  const valid = ['chart', 'trading', 'hunter', 'models', 'chat', 'intel', 'activity'];
-  if (!valid.includes(v)) v = 'chart';
+  const valid = ['trading', 'hunter', 'models', 'chat', 'intel', 'activity'];
+  if (!valid.includes(v)) v = 'trading';
   currentView = v;
   localStorage.setItem('athena_view', v);
   // top bar carries this view's title + meta strip
@@ -1411,15 +1413,15 @@ function showView(v) {
   // a session only highlights while its OWN view is open — otherwise the
   // last-visited chat would glow forever (owner's screenshot bug)
   renderSessionList(sessionsCache);
-  if (v === 'chart') {
-    // engines were possibly booted into a hidden box — force a re-fit
+  if (v === 'trading') {
+    // chart engines were possibly booted into a hidden box — force a re-fit
     try { if (kc) kc.resize(); } catch (e) {}
   }
 }
 document.querySelectorAll('.nav-item').forEach(n => {
   n.addEventListener('click', () => showView(n.dataset.view));
 });
-showView(localStorage.getItem('athena_view') || 'chart');
+showView(localStorage.getItem('athena_view') || 'trading');
 
 // ---------- resizable rail (drag the edge; width persists) ----------
 (function initSideResize() {
