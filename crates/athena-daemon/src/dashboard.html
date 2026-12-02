@@ -175,6 +175,9 @@
   .st.leader { color: var(--green); border-color: rgba(63,185,111,.5); }
   .st.active { color: var(--blue); border-color: rgba(91,157,255,.45); }
   .st.candidate { color: var(--amber); border-color: rgba(217,164,65,.45); }
+  .st.shadow { color: #b39ddb; border-color: rgba(179,157,219,.45); }
+  .st.reference, .st.bench, .st.unlisted, .st.offline { color: var(--dim); border-color: var(--line); }
+  .st.demoted { color: var(--red); border-color: rgba(212,99,79,.45); }
   .chat { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
           max-height: 360px; overflow-y: auto; padding: 10px 12px;
           display: flex; flex-direction: column; gap: 8px; }
@@ -220,6 +223,7 @@
   <a class="nav-item" data-view="overview">Overview</a>
   <a class="nav-item" data-view="chart">Chart</a>
   <a class="nav-item" data-view="trading">Trading</a>
+  <a class="nav-item" data-view="models">Models</a>
   <a class="nav-item" data-view="chat">Ask Athena</a>
   <a class="nav-item" data-view="intel">Intel</a>
   <a class="nav-item" data-view="activity">Activity</a>
@@ -278,8 +282,11 @@
 
   <h2>Risk envelope <span class="locknote" id="lockNote"></span></h2>
   <div class="limits" id="limits"></div>
+  </section>
 
-  <h2>Model roster <span class="tv" id="rosterMeta"></span></h2>
+  <section class="view" id="view-models">
+  <h2>Every AI &amp; model <span class="tv" id="rosterMeta"></span></h2>
+  <div class="limits" id="modelKinds" style="margin-bottom:8px"></div>
   <table>
     <thead><tr>
       <th>model</th><th>role</th><th>what it does</th><th>state</th>
@@ -974,9 +981,24 @@ function pct(x) { return (x * 100).toFixed(x * 100 % 1 === 0 ? 0 : 1) + '%'; }
 function num(x) { return Number(x).toFixed(2); }
 function fmt4(x) { return (x === null || x === undefined) ? '—' : Number(x).toFixed(4); }
 
+// AI/model instances that are NOT ledger producers — the runtime brains.
+// (Everything trained/registered comes from /api/producers below.)
+const MODELS_EXTRA = [{
+  id: 'mimo',
+  role: 'llm',
+  purpose: 'System 2 brain (via simurg proxy, glm-5.3-flash upstream) — '
+    + 'Ask Athena chat · nightly reflection · memecoin prose assessor · '
+    + 'exit review · typed world-knowledge read that feeds Laya',
+  status: 'active',
+  runs: '—',
+  best_dsr: null,
+  latest: null,
+}];
+
 async function loadRoster() {
   try {
-    const rows = await api('/api/producers');
+    const apiRows = await api('/api/producers');
+    const rows = [...MODELS_EXTRA, ...apiRows];
     const tb = document.getElementById('roster');
     tb.innerHTML = rows.map(r => {
       const st = (r.status || '').toLowerCase();
@@ -993,7 +1015,17 @@ async function loadRoster() {
         <td class="ts">${lat}</td>
       </tr>`;
     }).join('');
-    document.getElementById('rosterMeta').textContent = `${rows.length} registered · live from data/ledger.db`;
+    const withTrials = rows.filter(r => typeof r.runs === 'number' && r.runs > 0).length;
+    const shadows = rows.filter(r => String(r.status).toLowerCase() === 'shadow').length;
+    const offline = rows.filter(r => ['offline', 'demoted'].includes(String(r.status).toLowerCase())).length;
+    document.getElementById('rosterMeta').textContent =
+      `${rows.length} instances · ${withTrials} with trials · trial data from data/ledger.db`;
+    document.getElementById('modelKinds').innerHTML = [
+      `<span class="chip">runtime brains: <b>${MODELS_EXTRA.length}</b> (mimo LLM)</span>`,
+      `<span class="chip">shadow: <b>${shadows}</b> (Laya voting, not acting)</span>`,
+      `<span class="chip">offline/demoted: <b>${offline}</b></span>`,
+      `<span class="chip">signal/policy models: <b>${apiRows.length}</b></span>`,
+    ].join('');
   } catch (e) {
     console.error('roster', e);
   }
@@ -1344,7 +1376,7 @@ async function act(name) {
 // ---------- left-nav view switching (Claude-style rail) ----------
 let currentView = 'overview';
 function showView(v) {
-  const valid = ['overview', 'chart', 'trading', 'chat', 'intel', 'activity'];
+  const valid = ['overview', 'chart', 'trading', 'models', 'chat', 'intel', 'activity'];
   if (!valid.includes(v)) v = 'overview';
   currentView = v;
   localStorage.setItem('athena_view', v);
