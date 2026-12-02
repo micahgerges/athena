@@ -358,6 +358,13 @@
            font-size: 12px; vertical-align: top; overflow-wrap: break-word; }
   th { color: var(--dim); text-transform: uppercase; font-size: 10px; letter-spacing: 1px; background: var(--bg); }
   tr:last-child td { border-bottom: 0; }
+  /* LightweightCharts uses an INTERNAL <table> for layout — our global
+     table rules above were styling it, painting a SECOND rounded
+     border inside the widget (the owner's "box inside a box") plus
+     stray td lines. Never touch the chart's internals. */
+  #chartBox table { border: none; background: transparent;
+                    border-radius: 0; overflow: visible; }
+  #chartBox td, #chartBox th { border-bottom: none; }
   /* positions table rows ARE the chart selector */
   #paperRows tr[data-pair] { cursor: pointer; }
   #paperRows tr[data-pair]:hover td { background: rgba(255,255,255,.035); }
@@ -712,6 +719,9 @@ function initChart() {
   if (chart || !window.LightweightCharts) return;
   chart = LightweightCharts.createChart(document.getElementById('chart'), {
     layout: { background: { color: '#141413' }, textColor: '#b0aea5', attributionLogo: false },
+    // original line tone: the real "second border" was our global
+    // table{} rule hitting LWC's internal layout table (fixed below) —
+    // the padding2px gap keeps these lines off the widget border
     grid: { vertLines: { color: '#30302e' }, horzLines: { color: '#30302e' } },
     rightPriceScale: { borderColor: '#30302e' },
     timeScale: { borderColor: '#30302e', timeVisible: true, secondsVisible: false },
