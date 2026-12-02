@@ -105,7 +105,8 @@
   }
   .side-sec:hover { color: var(--txt); background: var(--hover); }
   .side-sec .chev { font-size: 10px; color: var(--muted); margin-left: 3px;
-                    display: inline-block; transition: transform .15s; }
+                    display: inline-block; line-height: 1;
+                    transition: transform .15s; transform-origin: 50% 50%; }
   .side-sec.collapsed .chev { transform: rotate(-90deg); }
   .side-sec button {
     background: none; border: 1px solid var(--line); color: var(--dim);
@@ -255,6 +256,10 @@
            font-size: 12px; vertical-align: top; overflow-wrap: anywhere; }
   th { color: var(--dim); text-transform: uppercase; font-size: 10px; letter-spacing: 1px; background: var(--bg); }
   tr:last-child td { border-bottom: 0; }
+  /* positions table rows ARE the chart selector */
+  #paperRows tr[data-pair] { cursor: pointer; }
+  #paperRows tr[data-pair]:hover td { background: rgba(255,255,255,.035); }
+  #paperRows tr.sel td { background: var(--hover); }
   td.kind { color: var(--blue); font-weight: 600; white-space: nowrap; }
   td.ts { color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
   td.payload { color: var(--txt); word-break: break-word; max-width: 480px; }
@@ -442,7 +447,6 @@
   </section>
 
   <section class="view" id="view-trading" data-title="Trading">
-    <div id="pairBtns" class="limits" style="margin-bottom:8px"></div>
   <div class="limits" id="toolsBar" style="display:none;margin-bottom:8px">
     <span class="chip" style="border:none;background:transparent;color:var(--dim)">draw:</span>
     <span class="chip click" data-tool="ray">trend</span>
@@ -468,13 +472,20 @@
 
   <h2>Paper trading</h2>
   <div class="grid" id="paperCards"><div class="card"><div class="v">–</div></div></div>
+  <div class="controls" style="margin-top:8px" id="tbBar">
+    <span class="chip click active" data-tb="open" id="tbOpen">open</span>
+    <span class="chip click" data-tb="closed" id="tbClosed">closed</span>
+    <span class="chip" style="border:none;background:transparent;color:var(--dim)">kind:</span>
+    <span class="chip click active" data-kind="all">all</span>
+    <span class="chip click" data-kind="meme">meme</span>
+    <span class="chip click" data-kind="major">major</span>
+    <span class="chip" style="border:none;background:transparent;color:var(--dim)">chain:</span>
+    <span class="chip click active" data-chain="all">all</span>
+    <span id="chainChips" style="display:contents"></span>
+  </div>
   <table style="margin-top:8px">
-    <thead><tr><th>config</th><th>pair</th><th>qty</th><th>entry</th><th>now</th><th>unreal $</th><th>unreal %</th><th>age</th></tr></thead>
-    <tbody id="paperOpen"><tr><td colspan="8" class="ts">no open positions</td></tr></tbody>
-  </table>
-  <table style="margin-top:8px">
-    <thead><tr><th>config</th><th>pair</th><th>opened</th><th>closed</th><th>net</th><th>reason</th><th>equity</th></tr></thead>
-    <tbody id="paperTrades"><tr><td colspan="7" class="ts">no closed trades yet</td></tr></tbody>
+    <thead id="tbHead"></thead>
+    <tbody id="paperRows"><tr><td colspan="10" class="ts">loading…</td></tr></tbody>
   </table>
   <div class="grid" id="paperStats" style="margin-top:8px"><div class="card"><div class="v">–</div></div></div>
   </section>
@@ -510,7 +521,7 @@ let TOKEN = localStorage.getItem('athena_token') || '';
 
 // ---------- chart (TradingView Lightweight Charts, self-hosted) ----------
 let chart = null, candleSeries = null, volSeries = null;
-let curPair = null, chartInterval = 60, pairsBuilt = '', pairLabels = {};
+let curPair = null, chartInterval = 60, pairLabels = {};
 // last status payload + limits (for the dollarized risk envelope, which
 // needs both the % limits AND the live paper equity to compute dollars)
 let statusCache = null, limitsCache = null;
@@ -549,51 +560,13 @@ function initChart() {
   volSeries.applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
 }
 
-function buildPairButtons(pairs) {
-  const key = pairs.join('|');
-  if (pairsBuilt === key) return;
-  pairsBuilt = key;
-  const box = document.getElementById('pairBtns');
-  box.innerHTML = '';
-  pairs.forEach(p => {
-    const b = document.createElement('span');
-    b.className = 'chip click';
-    b.textContent = labelFor(p);   // coin name, not the base58 mint
-    b.title = p;                   // hover → full mint/pair
-    b.dataset.pair = p;
-    b.onclick = () => selectPair(p);
-    box.appendChild(b);
-  });
-  // chart engine toggle: self-hosted (our bars) vs TradingView (full
-  // tools UI, browser-side iframe — the server never contacts TV)
-  const sep = document.createElement('span');
-  sep.className = 'chip';
-  sep.textContent = '|';
-  sep.style.opacity = '.35';
-  sep.style.border = 'none';
-  sep.style.background = 'transparent';
-  sep.style.pointerEvents = 'none';
-  box.appendChild(sep);
-  [['self', 'self-hosted'], ['tools', 'pro tools'], ['tv', 'TradingView']].forEach(([m, lbl]) => {
-    const b = document.createElement('span');
-    b.className = 'chip click' + (chartMode === m ? ' active' : '');
-    b.textContent = lbl;
-    b.dataset.mode = m;
-    b.onclick = () => setMode(m);
-    box.appendChild(b);
-  });
-  // (re)select: keep the current tab if it still exists, else first
-  const want = (curPair && pairs.includes(curPair)) ? curPair : pairs[0];
-  if (want) selectPair(want);
-  if (chartMode === 'tv') applyMode();
-}
+// pair buttons + the page's engine chips are GONE (owner): rows in the
+// positions table select the chart; engine choice lives in Settings.
 
 function setMode(m) {
   if (m === chartMode) return;
   chartMode = m;
   localStorage.setItem('athena_chart_mode', m);
-  document.querySelectorAll('#pairBtns .chip[data-mode]').forEach(c =>
-    c.classList.toggle('active', c.dataset.mode === m));
   applyMode();
 }
 
@@ -876,8 +849,8 @@ async function applyMode() {
 
 function selectPair(p) {
   curPair = p;
-  document.querySelectorAll('#pairBtns .chip[data-pair]').forEach(c =>
-    c.classList.toggle('active', c.dataset.pair === p));
+  document.querySelectorAll('#paperRows tr[data-pair]').forEach(tr =>
+    tr.classList.toggle('sel', tr.dataset.pair === p));
   renderMarkers();   // markers belong to THIS coin only (re-filter now,
                      // before the new bars even arrive)
   renderTvPosition();
@@ -887,6 +860,77 @@ function selectPair(p) {
 // ---------- chart: open/closed position overlays ----------
 let priceLines = [];
 let paperCache = null;
+
+// ---------- one positions table: open/closed toggle, kind+chain filters,
+// rows double as the chart's pair selector (owner) ----------
+let tbMode = 'open', kindF = 'all', chainF = 'all';
+let cfgMeta = {};   // cfg_id → {kind, network} from /api/paper configs
+const kKind = id => (cfgMeta[id] && cfgMeta[id].kind)
+  || (String(id).startsWith('meme') ? 'meme' : 'major');
+const kChain = id => kKind(id) === 'major' ? '—'
+  : ((cfgMeta[id] && cfgMeta[id].network) || 'solana');
+
+function renderPaperTable() {
+  const p = paperCache || {};
+  const match = r => (kindF === 'all' || kKind(r.cfg_id) === kindF)
+    && (chainF === 'all' || kChain(r.cfg_id) === chainF);
+  const sel = pair => pair === curPair ? 'sel' : '';
+  const head = document.getElementById('tbHead');
+  const body = document.getElementById('paperRows');
+  const now = Date.now();
+  if (tbMode === 'open') {
+    const rows = (p.open || []).filter(match);
+    head.innerHTML = '<tr><th>config</th><th>pair</th><th>kind</th><th>chain</th>' +
+      '<th>qty</th><th>entry</th><th>now</th><th>unreal $</th><th>unreal %</th><th>age</th></tr>';
+    body.innerHTML = rows.length ? rows.map(o => {
+      const ageH = Math.floor((now - new Date(o.entry_bar).getTime()) / 36e5);
+      return `<tr data-pair="${o.pair}" class="${sel(o.pair)}">` +
+        `<td class="kind">${o.cfg_id}</td>` +
+        `<td class="ts" title="${o.pair}">${labelFor(o.pair)}</td>` +
+        `<td class="ts">${kKind(o.cfg_id)}</td><td class="ts">${kChain(o.cfg_id)}</td>` +
+        `<td class="ts">${Number(o.qty).toFixed(6)}</td>` +
+        `<td>${num(o.entry_px)}</td>` +
+        `<td>${o.now_px != null ? num(o.now_px) : '–'}</td>` +
+        `<td class="${(o.unreal ?? 0) < 0 ? 'neg' : 'pos'}">${o.unreal != null ? num(o.unreal) : '–'}</td>` +
+        `<td class="${(o.unreal_pct ?? 0) < 0 ? 'neg' : 'pos'}">${o.unreal_pct != null ? num(o.unreal_pct) + '%' : '–'}</td>` +
+        `<td class="ts">${ageH}h</td></tr>`;
+    }).join('') : '<tr><td colspan="10" class="ts">no open positions match</td></tr>';
+  } else {
+    const rows = (p.recent_trades || []).filter(match);
+    head.innerHTML = '<tr><th>config</th><th>pair</th><th>kind</th><th>chain</th>' +
+      '<th>opened</th><th>closed</th><th>net</th><th>reason</th><th>equity</th></tr>';
+    body.innerHTML = rows.length ? rows.map(t =>
+      `<tr data-pair="${t.pair}" class="${sel(t.pair)}">` +
+      `<td class="kind">${t.cfg_id}</td>` +
+      `<td class="ts" title="${t.pair}">${labelFor(t.pair)}</td>` +
+      `<td class="ts">${kKind(t.cfg_id)}</td><td class="ts">${kChain(t.cfg_id)}</td>` +
+      `<td class="ts">${(t.opened || '').slice(5, 16)}</td>` +
+      `<td class="ts">${(t.closed || '').slice(5, 16)}</td>` +
+      `<td class="${t.net < 0 ? 'neg' : 'pos'}">${num(t.net)}</td>` +
+      `<td>${(t.reason || '–')}</td>` +
+      `<td>${num(t.equity_after)}</td></tr>`).join('')
+      : '<tr><td colspan="9" class="ts">no closed trades match</td></tr>';
+  }
+  document.getElementById('tbOpen').textContent = `open (${(p.open || []).length})`;
+  document.getElementById('tbClosed').textContent = `closed (${(p.recent_trades || []).length})`;
+}
+
+// toggle + kind + chain filters (event delegation — chain chips rebuild)
+document.getElementById('tbBar').addEventListener('click', e => {
+  const c = e.target.closest('.chip[data-tb],.chip[data-kind],.chip[data-chain]');
+  if (!c) return;
+  const pick = attr => document.querySelectorAll(`#tbBar .chip[data-${attr}]`)
+    .forEach(x => x.classList.toggle('active', x === c));
+  if (c.dataset.tb) { tbMode = c.dataset.tb; pick('tb'); }
+  else if (c.dataset.kind) { kindF = c.dataset.kind; pick('kind'); }
+  else { chainF = c.dataset.chain; pick('chain'); }
+  renderPaperTable();
+});
+// a row IS the chart's pair selector
+document.getElementById('paperRows').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-pair]');
+  if (tr) selectPair(tr.dataset.pair);
+});
 
 function renderMarkers() {
   if (!candleSeries || !paperCache) return;
@@ -1075,7 +1119,10 @@ function renderStatus(s) {
     chartInterval = s.chart.interval_minutes;
     pairLabels = s.chart.pair_labels || {};
     tvSymbols = s.chart.tv_symbols || {};
-    buildPairButtons(s.chart.pairs);
+    // table rows are the pair selector now — seed the chart once, and
+    // re-seed if the current pair left the universe
+    const pairs = s.chart.pairs || [];
+    if (pairs.length && (!curPair || !pairs.includes(curPair))) selectPair(pairs[0]);
   }
   const L = s.limits;
   statusCache = s;
@@ -1233,14 +1280,16 @@ async function loadPaper() {
   try {
     const p = await api('/api/paper');
     paperCache = p;
+    cfgMeta = {};
+    (p.configs || []).forEach(c => { cfgMeta[c.id] = { kind: c.kind, network: c.network }; });
     renderMarkers();
     renderTvPosition();
     drawToolsEntry();
     // tab title = today's win/loss (owner: "how much money was won or
-    // lost today, then - Athena") — day anchor lives in paper meta
+    // lost today, then | Athena") — day anchor lives in paper meta
     const dc = Number(p.day_change || 0);
     document.title = (dc > 0.004 ? '+' : dc < -0.004 ? '-' : '')
-      + '$' + Math.abs(dc).toFixed(2) + ' - Athena';
+      + '$' + Math.abs(dc).toFixed(2) + ' | Athena';
     document.getElementById('paperMeta').textContent = p.enabled
       ? `live feed · simulated fills · last bar ${p.last_bar ? p.last_bar.slice(5, 16) : '—'}`
       : 'disabled in config/paper.yaml';
@@ -1261,25 +1310,14 @@ async function loadPaper() {
           return 'of $' + Math.round(cap * eq).toLocaleString() + ' risk cap';
         })()}</div></div>`;
     renderLimits();   // dollars now use the live equity
-    const now = Date.now();
-    document.getElementById('paperOpen').innerHTML = openN
-      ? p.open.map(o => {
-          const ageH = Math.floor((now - new Date(o.entry_bar).getTime()) / 36e5);
-          return `<tr><td class="kind">${o.cfg_id}</td><td class="ts" title="${o.pair}">${labelFor(o.pair)}</td>
-            <td class="ts">${Number(o.qty).toFixed(6)}</td><td>${num(o.entry_px)}</td>
-            <td>${o.now_px != null ? num(o.now_px) : '–'}</td>
-            <td class="${(o.unreal ?? 0) < 0 ? 'neg' : 'pos'}">${o.unreal != null ? num(o.unreal) : '–'}</td>
-            <td class="${(o.unreal_pct ?? 0) < 0 ? 'neg' : 'pos'}">${o.unreal_pct != null ? num(o.unreal_pct) + '%' : '–'}</td>
-            <td class="ts">${ageH}h</td></tr>`;
-        }).join('')
-      : '<tr><td colspan="8" class="ts">no open positions</td></tr>';
-    const tr = p.recent_trades || [];
-    document.getElementById('paperTrades').innerHTML = tr.length
-      ? tr.map(t => `<tr><td class="kind">${t.cfg_id}</td><td class="ts" title="${t.pair}">${labelFor(t.pair)}</td>
-          <td class="ts">${(t.opened || '').slice(5, 16)}</td><td class="ts">${(t.closed || '').slice(5, 16)}</td>
-          <td class="${t.net < 0 ? 'neg' : 'pos'}">${num(t.net)}</td>
-          <td>${(t.reason || '–')}</td><td>${num(t.equity_after)}</td></tr>`).join('')
-      : '<tr><td colspan="7" class="ts">no closed trades yet</td></tr>';
+    // chain filter chips: every non-spot chain present in the data
+    const chains = [...new Set((p.open || []).concat(p.recent_trades || [])
+      .map(r => kChain(r.cfg_id)).filter(c => c && c !== '—'))];
+    if (chainF !== 'all' && !chains.includes(chainF)) chainF = 'all';
+    document.getElementById('chainChips').innerHTML = ['all'].concat(chains)
+      .map(c => `<span class="chip click${c === chainF ? ' active' : ''}" data-chain="${c}">${c}</span>`)
+      .join('');
+    renderPaperTable();
     // trade report: whole-history aggregates from /api/paper (trade_stats)
     const st = p.trade_stats || {}, nTr = st.n || 0;
     const pf = Number(st.profit_factor || 0), exp = Number(st.expectancy || 0);

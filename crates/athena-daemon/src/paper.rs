@@ -1338,7 +1338,7 @@ pub fn status_payload(data_dir: &Path, cfg_file: &PaperFile) -> serde_json::Valu
                 "configs": cfg_file.configs.iter().map(|c| serde_json::json!({
                     "id": c.id, "pair": c.pair, "producer": c.producer,
                     "horizon": c.horizon, "k": c.k, "gate": c.gate,
-                    "label": c.label, "kind": c.kind
+                    "label": c.label, "kind": c.kind, "network": c.network
                 })).collect::<Vec<_>>(),
                 "open": open_detail,
                 "recent_trades": s.recent_trades(8),
