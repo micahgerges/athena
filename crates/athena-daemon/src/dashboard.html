@@ -215,7 +215,7 @@
   @keyframes blink { 50% { opacity: .55; } }
   /* restored top bar — carries the ACTIVE view's title + meta strip */
   header {
-    display: flex; align-items: baseline; gap: 12px; height: 49px;
+    display: flex; align-items: center; gap: 12px; height: 49px;
     padding: 0 24px; border-bottom: 1px solid var(--line);
     background: var(--bg); position: sticky; top: 0; z-index: 5;
     overflow: hidden;
@@ -247,7 +247,8 @@
   button.danger { background: rgba(229,72,77,.12); border-color: rgba(229,72,77,.45); color: #eba39b; }
   button.warn   { background: rgba(217,164,65,.10); border-color: rgba(217,164,65,.4);  color: #e0977f; }
   table { width: 100%; border-collapse: collapse; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); font-size: 12px; vertical-align: top; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line);
+           font-size: 12px; vertical-align: top; overflow-wrap: anywhere; }
   th { color: var(--dim); text-transform: uppercase; font-size: 10px; letter-spacing: 1px; background: var(--bg); }
   tr:last-child td { border-bottom: 0; }
   td.kind { color: var(--blue); font-weight: 600; white-space: nowrap; }
@@ -1275,7 +1276,7 @@ async function loadPaper() {
       ? tr.map(t => `<tr><td class="kind">${t.cfg_id}</td><td class="ts" title="${t.pair}">${labelFor(t.pair)}</td>
           <td class="ts">${(t.opened || '').slice(5, 16)}</td><td class="ts">${(t.closed || '').slice(5, 16)}</td>
           <td class="${t.net < 0 ? 'neg' : 'pos'}">${num(t.net)}</td>
-          <td class="ts">${(t.reason || '–')}</td><td>${num(t.equity_after)}</td></tr>`).join('')
+          <td>${(t.reason || '–')}</td><td>${num(t.equity_after)}</td></tr>`).join('')
       : '<tr><td colspan="7" class="ts">no closed trades yet</td></tr>';
     // trade report: whole-history aggregates from /api/paper (trade_stats)
     const st = p.trade_stats || {}, nTr = st.n || 0;
@@ -1349,7 +1350,7 @@ async function loadHunter() {
             `<td class="${vc}">${v.verdict}${v.rank ? ` <span class="ts">#${v.rank}</span>` : ''}</td>` +
             `<td class="ts">${v.conviction ?? '–'}</td>` +
             `<td class="ts">${v.size_mult != null ? '×' + Number(v.size_mult).toFixed(2) : '–'}</td>` +
-            `<td class="ts">${why}</td></tr>`;
+            `<td>${why}</td></tr>`;
         }).join('')
       : '<tr><td colspan="6" class="ts">no verdicts yet</td></tr>';
     document.getElementById('hunterMeta').textContent =
