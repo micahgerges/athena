@@ -237,5 +237,11 @@ it never bypasses sizing. Copy-lag is assumed and modeled — the scorecard uses
    ("not worth it"). The shipped full-tools engine is therefore
    **KLineChart** (Apache-2.0, vendored, third chart mode "pro tools"):
    drawing toolbar + indicators for ALL coins on our own data, with the
-   entry line drawn on the chart. `vendor/charting_library/` stays
-   dormant in case the owner ever wants to revisit.
+   entry line drawn on the chart.
+   **Second follow-up (owner: "definitely remove the advanced charts
+   stuff")**: the dormant Advanced Charts stack (custom datafeed, routes,
+   boot branches, vendored-runtime slot) was REMOVED entirely — three
+   engines remain: self-hosted (lightweight-charts), pro tools
+   (KLineChart), public TV widget (majors). Reintroducing Advanced
+   Charts later = the integration commit history + a fresh access
+   request.

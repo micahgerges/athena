@@ -75,7 +75,7 @@
   }
   .chat-item:hover { color: var(--txt); background: var(--hover); }
   .chat-item.active { color: var(--txt); background: var(--hover); }
-  .side-foot { margin-top: auto; color: var(--dim); font-size: 10px; padding: 8px; line-height: 1.6; }
+  .side-foot { margin-top: auto; color: var(--muted); font-size: 10px; padding: 8px; line-height: 1.6; }
   /* ---------- bottom account row (Claude's "name · plan" pattern) ---------- */
   .side-account {
     position: relative; display: flex; align-items: center; gap: 4px;
@@ -383,7 +383,6 @@
   </div>
 </main>
 <script src="/vendor/lightweight-charts.js"></script>
-<script src="/vendor/tv-datafeed.js"></script>
 <script>
 let TOKEN = localStorage.getItem('athena_token') || '';
 
@@ -397,10 +396,6 @@ let statusCache = null, limitsCache = null;
 // iframe — browser-side only; the server never contacts tradingview.com)
 let chartMode = localStorage.getItem('athena_chart_mode') || 'self';
 let tvSymbols = {};
-// Advanced Charts (the private library FOMO runs): vendored runtime,
-// feature-detected — absent until the owner's access request lands.
-let tvLibPromise = null, tvLibReady = false, tvLib = null, tvLibActive = false;
-let tvPosLine = null;
 // "pro tools" engine: KLineChart (Apache-2.0) — drawing toolbar +
 // indicators for ALL coins (our data, mints included), no license gate.
 let klinePromise = null, klineReady = false;
@@ -499,12 +494,11 @@ function ensureTvScript() {
 }
 
 function renderTvPosition() {
-  // floating position card over the IFRAME fallback: the free widget has
-  // no drawing API. The Advanced Charts library draws a real position
-  // LINE instead (refreshTvPositionLine), so the card stays out of it.
+  // floating position card over the public-widget (iframe) mode: the
+  // free widget has no drawing API, so entry/mark/PnL live here.
   const el = document.getElementById('tvPos');
   if (!el) return;
-  const pos = ((chartMode === 'tv' && !tvLibActive) || chartMode === 'tools') && paperCache
+  const pos = (chartMode === 'tv' || chartMode === 'tools') && paperCache
     ? (paperCache.open || []).find(o => o.pair === curPair)
     : null;
   if (!pos) { el.style.display = 'none'; el.innerHTML = ''; return; }
@@ -518,100 +512,6 @@ function renderTvPosition() {
     `<div class="r"><span>unreal</span><span style="color:${unreal < 0 ? '#e5484d' : '#3fb96f'}">` +
     `${unreal >= 0 ? '+' : ''}${unreal.toFixed(2)}$${pct != null ? ` (${Number(pct) >= 0 ? '+' : ''}${Number(pct).toFixed(2)}%)` : ''}</span></div>`;
   el.style.display = 'block';
-}
-
-// ---------- TradingView Advanced Charts (vendored library + our datafeed) ----------
-function ensureTvLibrary() {
-  if (tvLibReady) return Promise.resolve(true);
-  if (!tvLibPromise) {
-    tvLibPromise = fetch('/vendor/charting_library/charting_library.js', { method: 'HEAD' })
-      .then(r => {
-        if (!r.ok) return false;   // runtime not installed yet (access pending)
-        return new Promise((resolve, reject) => {
-          const s = document.createElement('script');
-          s.src = '/vendor/charting_library/charting_library.js';
-          s.onload = () => { tvLibReady = true; resolve(true); };
-          s.onerror = () => reject(new Error('runtime failed to load'));
-          document.head.appendChild(s);
-        });
-      })
-      .catch(() => false);
-  }
-  return tvLibPromise;
-}
-
-function destroyTvLib() {
-  tvLibActive = false;
-  tvPosLine = null;
-  try { if (tvLib && typeof tvLib.remove === 'function') tvLib.remove(); } catch (e) {}
-  tvLib = null;
-}
-
-function refreshTvPositionLine() {
-  // entry line ON the chart — the thing the free embed can't do.
-  // Rebuilt from paperCache; gone when the position closes.
-  if (!tvLibActive || !tvLib) return;
-  try {
-    if (tvPosLine && typeof tvPosLine.remove === 'function') tvPosLine.remove();
-  } catch (e) {}
-  tvPosLine = null;
-  if (!paperCache || !curPair) return;
-  const pos = (paperCache.open || []).find(o => o.pair === curPair);
-  if (!pos) return;
-  try {
-    const line = tvLib.activeChart().createPositionLine({ id: 'athena-open-pos' });
-    line.setPrice(Number(pos.entry_px));
-    if (typeof line.setQuantity === 'function') line.setQuantity(String(Number(pos.qty)));
-    if (typeof line.setText === 'function') {
-      line.setText(`${pos.label || pos.cfg_id} · OPEN $${Number(pos.notional).toFixed(0)}`);
-    }
-    if (typeof line.setLineColor === 'function') line.setLineColor('#5b9dff');
-    if (typeof line.setBodyTextColor === 'function') line.setBodyTextColor('#5b9dff');
-    tvPosLine = line;
-  } catch (e) {
-    console.error('position line', e);
-  }
-}
-
-function bootTvLibrary(pair) {
-  const box = document.getElementById('tvBox');
-  box.innerHTML = '';
-  const host = document.createElement('div');
-  host.id = 'tvLibChart';
-  host.style.cssText = 'width:100%;height:100%';
-  box.appendChild(host);
-  try {
-    tvLib = new TradingView.widget({
-      container: 'tvLibChart',
-      library_path: '/vendor/charting_library/',
-      datafeed: window.ATHENA_DATAFEED,
-      symbol: 'ATHENA:' + pair,
-      interval: String(chartInterval),
-      theme: 'dark',
-      style: '1',
-      locale: 'en',
-      timezone: 'Etc/UTC',
-      autosize: true,
-      allow_symbol_change: false,
-      save_image: false,
-      toolbar_bg: '#1f1e1d',
-      enable_publishing: false,
-      withdateranges: true,
-      hide_top_toolbar: false,
-      hide_legend: false,
-      overrides: { 'main_series_properties.candle_style': 'candles' },
-    });
-    tvLibActive = true;
-    const draw = () => refreshTvPositionLine();
-    if (typeof tvLib.onChartReady === 'function') tvLib.onChartReady(draw);
-    else setTimeout(draw, 2000);
-  } catch (e) {
-    console.error('tv library boot', e);
-    tvLib = null;
-    tvLibActive = false;
-    box.innerHTML = `<div style="display:flex;height:100%;align-items:center;justify-content:center;color:#b0aea5;font-size:13px;text-align:center;padding:20px">
-      Advanced Charts failed to start (${e.message || e}) — use the self-hosted chart.</div>`;
-  }
 }
 
 // ---------- "pro tools" engine: KLineChart (Apache-2.0, vendored) ----------
@@ -781,7 +681,6 @@ async function applyMode() {
   const note = document.getElementById('chartNote');
 
   if (!isTv && !isTools) {
-    destroyTvLib();
     tvBox.innerHTML = '';
     note.textContent = '';
     renderTvPosition();
@@ -791,7 +690,6 @@ async function applyMode() {
 
   if (isTools) {
     // KLineChart: our candles + drawing tools + indicators, all coins
-    destroyTvLib();
     tvBox.innerHTML = '';
     note.textContent = '';
     renderTvPosition();
@@ -807,29 +705,17 @@ async function applyMode() {
   }
 
   note.textContent = '';
-  let libOk = false;
-  try { libOk = await ensureTvLibrary(); } catch (e) { libOk = false; }
   if (chartMode !== 'tv') return;   // user flipped away during the load
 
-  if (libOk) {
-    // the full library: ALL coins (custom datafeed → mints chartable),
-    // drawing tools, and the open position as a real line on the chart
-    destroyTvLib();
-    bootTvLibrary(curPair);
-    renderTvPosition();
-    return;
-  }
-
-  // fallback while the runtime is pending: the public iframe widget
-  destroyTvLib();
+  // the public iframe widget (TV's own data for majors; memes fall to
+  // the explicit no-symbol note below)
   tvBox.innerHTML = '';
   const sym = tvSymbols[curPair];
   if (!sym) {
     tvBox.innerHTML = `<div style="display:flex;height:100%;align-items:center;justify-content:center;color:#b0aea5;font-size:13px;text-align:center;padding:20px;line-height:1.7">
       <div>TradingView has no public-widget symbol for <b style="color:#e0977f">${labelFor(curPair || '?')}</b> — it is an on-chain mint.<br>
-      The <b>Advanced Charts runtime</b> (custom datafeed: mints chartable, full tools, position lines)
-      lands once the owner's access request is approved — see <code>vendor/charting_library/README.md</code>.<br>
-      Meanwhile the self-hosted chart shows its Gecko candles.</div></div>`;
+      The public widget charts TV-listed markets only (BTC/ETH).<br>
+      Meanwhile the self-hosted and pro-tools charts show its Gecko candles.</div></div>`;
     renderTvPosition();
     return;
   }
@@ -839,7 +725,7 @@ async function applyMode() {
   tvBox.appendChild(host);
   ensureTvScript().then(() => {
     // the user may have switched tabs/mode while the script loaded
-    if (chartMode !== 'tv' || tvLibActive || !document.getElementById('tvChart')) return;
+    if (chartMode !== 'tv' || !document.getElementById('tvChart')) return;
     new TradingView.widget({
       container_id: 'tvChart',
       symbol: sym,
@@ -981,24 +867,10 @@ function pct(x) { return (x * 100).toFixed(x * 100 % 1 === 0 ? 0 : 1) + '%'; }
 function num(x) { return Number(x).toFixed(2); }
 function fmt4(x) { return (x === null || x === undefined) ? '—' : Number(x).toFixed(4); }
 
-// AI/model instances that are NOT ledger producers — the runtime brains.
-// (Everything trained/registered comes from /api/producers below.)
-const MODELS_EXTRA = [{
-  id: 'mimo',
-  role: 'llm',
-  purpose: 'System 2 brain (via simurg proxy, glm-5.3-flash upstream) — '
-    + 'Ask Athena chat · nightly reflection · memecoin prose assessor · '
-    + 'exit review · typed world-knowledge read that feeds Laya',
-  status: 'active',
-  runs: '—',
-  best_dsr: null,
-  latest: null,
-}];
-
 async function loadRoster() {
   try {
-    const apiRows = await api('/api/producers');
-    const rows = [...MODELS_EXTRA, ...apiRows];
+    // server prepends the runtime brains (mimo) — every AI/model in one list
+    const rows = await api('/api/producers');
     const tb = document.getElementById('roster');
     tb.innerHTML = rows.map(r => {
       const st = (r.status || '').toLowerCase();
@@ -1018,13 +890,14 @@ async function loadRoster() {
     const withTrials = rows.filter(r => typeof r.runs === 'number' && r.runs > 0).length;
     const shadows = rows.filter(r => String(r.status).toLowerCase() === 'shadow').length;
     const offline = rows.filter(r => ['offline', 'demoted'].includes(String(r.status).toLowerCase())).length;
+    const runtime = rows.filter(r => String(r.role).toLowerCase() === 'llm').length;
     document.getElementById('rosterMeta').textContent =
       `${rows.length} instances · ${withTrials} with trials · trial data from data/ledger.db`;
     document.getElementById('modelKinds').innerHTML = [
-      `<span class="chip">runtime brains: <b>${MODELS_EXTRA.length}</b> (mimo LLM)</span>`,
+      `<span class="chip">runtime brains: <b>${runtime}</b> (mimo LLM)</span>`,
       `<span class="chip">shadow: <b>${shadows}</b> (Laya voting, not acting)</span>`,
       `<span class="chip">offline/demoted: <b>${offline}</b></span>`,
-      `<span class="chip">signal/policy models: <b>${apiRows.length}</b></span>`,
+      `<span class="chip">signal/policy models: <b>${rows.length - runtime}</b></span>`,
     ].join('');
   } catch (e) {
     console.error('roster', e);
@@ -1216,7 +1089,6 @@ async function loadPaper() {
     paperCache = p;
     renderMarkers();
     renderTvPosition();
-    refreshTvPositionLine();
     drawToolsEntry();
     // tab title = today's win/loss (owner: "how much money was won or
     // lost today, then - Athena") — day anchor lives in paper meta

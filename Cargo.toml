@@ -29,7 +29,6 @@ rusqlite = { version = "0.31", features = ["bundled"] }
 
 # M0.5: dashboard server + Signal notifier
 axum = "0.8"
-tower-http = { version = "0.6", features = ["fs"] }   # vendored TV runtime dir
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net"] }
 ureq = { version = "2", default-features = false, features = ["json", "tls"] }
 chrono-tz = "0.10"

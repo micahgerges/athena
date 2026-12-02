@@ -22,6 +22,3 @@ __pycache__/
 *.pyc
 .venv/
 
-# TradingView Advanced Charts runtime (licensed — never committed)
-/crates/athena-daemon/vendor/charting_library/*
-!/crates/athena-daemon/vendor/charting_library/README.md

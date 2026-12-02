@@ -33,7 +33,6 @@ use std::time::Duration;
 
 const DASHBOARD_PAGE: &str = include_str!("dashboard.html");
 const CHART_LIB: &str = include_str!("vendor/lightweight-charts.standalone.production.js");
-const TV_DATAFEED: &str = include_str!("vendor/tv-datafeed.js");
 const KLINE_LIB: &str = include_str!("vendor/klinecharts.min.js");
 
 #[derive(Parser)]
@@ -552,17 +551,6 @@ async fn h_chart_lib() -> impl IntoResponse {
     )
 }
 
-/// TradingView Advanced Charts datafeed (browser → our /api/bars).
-async fn h_tv_datafeed() -> impl IntoResponse {
-    (
-        [(
-            axum::http::header::CONTENT_TYPE,
-            "application/javascript; charset=utf-8",
-        )],
-        TV_DATAFEED,
-    )
-}
-
 /// KLineChart (Apache-2.0) — the "pro tools" engine: drawing toolbar +
 /// indicators for ALL coins, no license gate.
 async fn h_kline_lib() -> impl IntoResponse {
@@ -684,10 +672,22 @@ async fn h_producers(State(app): State<Arc<App>>) -> impl IntoResponse {
         }
     }
 
-    let mut out: Vec<serde_json::Value> = roster
-        .iter()
-        .map(|e| roster_row(&e.id, &e.role, &e.purpose, &e.status, &stats))
-        .collect();
+    // runtime brains first: mimo is an AI instance but never a ledger
+    // producer — it lives here so the Models tab lists EVERY model
+    let mut out: Vec<serde_json::Value> = vec![json!({
+        "id": "mimo",
+        "role": "llm",
+        "purpose": "System 2 brain (via simurg proxy, glm-5.3-flash upstream) — Ask Athena chat · nightly reflection · memecoin prose assessor · exit review · typed world-knowledge read that feeds Laya",
+        "status": "active",
+        "runs": "—",
+        "best_dsr": Value::Null,
+        "latest": Value::Null,
+        "last_run": "",
+        "last_status": "",
+    })];
+    out.extend(roster.iter().map(|e| {
+        roster_row(&e.id, &e.role, &e.purpose, &e.status, &stats)
+    }));
     for id in stats.keys() {
         if !roster.iter().any(|r| r.id == *id) {
             out.push(roster_row(
@@ -891,15 +891,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/chat/messages", get(h_chat_messages))
         .route("/api/chat", post(h_chat))
         .route("/vendor/lightweight-charts.js", get(h_chart_lib))
-        .route("/vendor/tv-datafeed.js", get(h_tv_datafeed))
         .route("/vendor/klinecharts.js", get(h_kline_lib))
-        // TradingView Advanced Charts runtime (files land here after the
-        // owner's access request — README in that dir explains; empty
-        // until then, so requests 404 and the dashboard falls back)
-        .nest_service(
-            "/vendor/charting_library",
-            tower_http::services::ServeDir::new("/app/charting_library"),
-        )
         .with_state(app)
 }
 
