@@ -132,7 +132,8 @@
   /* ---------- bottom account row (Claude's "name · plan" pattern) ---------- */
   .side-account {
     position: relative; display: flex; align-items: center; gap: 4px;
-    margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--line);
+    margin-top: auto;   /* pinned to the rail bottom even when Chats collapses */
+    padding-top: 8px; border-top: 1px solid var(--line);
   }
   .acct-btn {
     display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0;
@@ -256,7 +257,7 @@
      disclaimer under it — no bubbles flying around */
   #view-chat.active { display: flex; flex-direction: column;
                       min-height: calc(100vh - 58px); }  /* main padding */
-  .chat { flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  .chat { flex: 1 1 0; min-height: 0; overflow-y: auto;
           display: flex; flex-direction: column; gap: 18px;
           padding: 6px 2px 14px; }
   .turn { max-width: 760px; width: 100%; margin: 0 auto;
