@@ -1023,8 +1023,8 @@ def main(argv=None) -> int:
     p.add_argument("--check", action="store_true", help="key + plan + sample candles")
     p.add_argument("--regime", action="store_true",
                    help="macro + economic-calendar features → parquet")
-    p.add_argument("--crosscheck", nargs="?", const="BTC/USD", default=None,
-                   metavar="PAIR", help="LSE vs our Binance bars (default BTC/USD)")
+    p.add_argument("--crosscheck", nargs="?", const="BTC/USDT", default=None,
+                   metavar="PAIR", help="LSE vs our Binance bars (default BTC/USDT)")
     p.add_argument("--equity", default=None, metavar="SYMBOL",
                    help="underlying equity candles → data plane (RWA lane)")
     p.add_argument("--timeframe", default="1h")

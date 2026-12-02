@@ -215,19 +215,25 @@ def regime(since: str = "2024-01-01") -> int:
     return 0
 
 
-def crosscheck(pair: str = "BTC/USD") -> int:
-    """Second-source bar check: LSE vs our Binance plane (weekly cache)."""
+def crosscheck(pair: str = "BTC/USDT") -> int:
+    """Second-source bar check: LSE vs our Binance plane (weekly cache).
+    Default BTC/USDT = our plane's actual pair name (Binance quotes Tether;
+    LSE resolves BTC/USDT → their crypto catalogue too)."""
     from . import data, ledger
 
     c = _client()
     ours = data.load(ledger.data_dir(), pair, 60)
     ours_daily = ours["close"].resample("1D").last().dropna()
+    # ask only for OUR overlap window (also keeps us inside the free
+    # plan's 10-year history wall: from 2016-12-02)
+    start = ours_daily.index[0].strftime("%Y-%m-%d")
 
     def fetch_lse() -> list:
-        rows = c.candles(pair, "1d", limit=min(2000, len(ours_daily) + 50))
+        rows = c.candles(pair, "1d", start=start,
+                         limit=len(ours_daily) + 50)
         return rows if isinstance(rows, list) else []
 
-    rows = _cached("crosscheck", fetch_lse)
+    rows = _cached(f"crosscheck-{pair.replace('/', '_')}", fetch_lse)
     theirs = {}
     for r in rows:
         d, v = _row_date(r), _row_value(r)
