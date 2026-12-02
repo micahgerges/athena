@@ -194,6 +194,24 @@ def run(hours: float = 24.0, report: bool = False,
     if srecs or exit_votes:
         shadow_line = format_shadow(srecs, exit_votes)
         print(shadow_line)
+        # register the head-to-head as a trial (roster + reflection see it)
+        try:
+            from . import ledger as _lg
+            agree = sum(1 for r in srecs if r["agree"])
+            conn = _lg.connect(_lg.data_dir() / "ledger.db")
+            _lg.add(
+                "laya_shadow",
+                {"hours": hours},
+                (str(int(time.time() - hours * 3600)), str(int(time.time()))),
+                n=len(srecs),
+                metrics={"pairs": len(srecs),
+                         "agreement": (round(agree / len(srecs), 3)
+                                       if srecs else None),
+                         "exit_votes": exit_votes},
+                status="ok", conn=conn)
+            conn.close()
+        except Exception:  # noqa: BLE001 — registration never fails the run
+            pass
 
     if report:
         stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")

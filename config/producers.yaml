@@ -34,3 +34,23 @@ producers:
     role: signal
     purpose: "negated chronos — registered owner hypothesis; current DSR leader, still net-negative after costs"
     status: leader
+  - id: laya
+    role: decision
+    purpose: "open System-1 decision model (Apache2, ONNX local) — shadow votes at BOTH decision points with mimo's world-knowledge read folded in"
+    status: shadow
+  - id: laya_shadow
+    role: analysis
+    purpose: "paired head-to-head: Laya vs mimo verdicts + forward returns (registered by outcomes)"
+    status: shadow
+  - id: decision_model
+    role: policy
+    purpose: "trained policy state → P(action-worthwhile): LightGBM + isotonic, utility labels, τ=0.62 (offline — abstains until a feature hypothesis earns entry)"
+    status: offline
+  - id: agreement
+    role: baseline
+    purpose: "ensemble-agreement forecast baseline (share of producers agreeing)"
+    status: reference
+  - id: copy_mirror
+    role: replay
+    purpose: "copy-signal mirror replay through the safety checklist (offline evidence, never live)"
+    status: bench

@@ -386,4 +386,26 @@ def run_smoke() -> int:
 
     rss_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
     print(f"peak RSS: {rss_mb:.0f} MB")
+
+    # register in the trial ledger — the Model roster reads producers.yaml
+    # ∪ ledger, so Laya becomes a listed model with a real trial
+    try:
+        from . import ledger
+        conn = ledger.connect(ledger.data_dir() / "ledger.db")
+        ledger.add(
+            "laya",
+            {"engine": type(agent).__name__,
+             "checkpoint": "convaiinnovations/laya",
+             "questions": list(MEME_QUESTIONS),
+             "state_chars": len(json.dumps(state))},
+            (str(chosen.get("ts_unix", 0)), str(int(time.time()))),
+            n=1,
+            metrics={"warm_ms": second["ms"],
+                     "conviction": v["conviction"],
+                     "size_mult": v["size_mult"]},
+            status="ok", conn=conn)
+        conn.close()
+        print("registered trial: laya (roster will list it)")
+    except Exception as e:  # noqa: BLE001 — registration never fails the run
+        print(f"ledger registration skipped ({str(e)[:80]})")
     return 0
