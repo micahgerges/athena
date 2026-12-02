@@ -818,7 +818,7 @@ async function bootTools(pair) {
       kc.setDataLoader({
         getBars({ type, symbol, callback }) {
           const p = symbol.ticker;
-          fetch(`/api/bars?pair=${encodeURIComponent(p)}&interval=60&limit=2000`)
+          authFetch(`/api/bars?pair=${encodeURIComponent(p)}&interval=60&limit=2000`)
             .then(r => (r.ok ? r.json() : []))
             .then(rows => {
               const bars = rows.map(r => ({
@@ -840,7 +840,7 @@ async function bootTools(pair) {
         subscribeBar({ symbol, callback }) {
           const p = symbol.ticker;
           if (kcSub) clearInterval(kcSub);
-          const poll = () => fetch(`/api/bars?pair=${encodeURIComponent(p)}&interval=60&limit=2`)
+          const poll = () => authFetch(`/api/bars?pair=${encodeURIComponent(p)}&interval=60&limit=2`)
             .then(r => (r.ok ? r.json() : []))
             .then(rows => {
               if (!rows.length) return;
@@ -871,7 +871,7 @@ async function bootTools(pair) {
   }
   // precision from the actual price (sub-penny mints!) then load the symbol
   try {
-    const rows = await (await fetch(`/api/bars?pair=${encodeURIComponent(pair)}&interval=60&limit=1`)).json();
+    const rows = await (await authFetch(`/api/bars?pair=${encodeURIComponent(pair)}&interval=60&limit=1`)).json();
     const last = rows.length ? rows[rows.length - 1].close : 1;
     const prec = last >= 1000 ? 2 : last >= 1 ? 4 : last >= 0.01 ? 6 : 8;
     kc.setSymbol({ ticker: pair, pricePrecision: prec, volumePrecision: prec });
@@ -1148,7 +1148,7 @@ async function loadBars() {
   if (chartMode === 'tv' || !curPair || !candleSeries) return;
   const note = document.getElementById('chartNote');
   try {
-    const res = await fetch(`/api/bars?pair=${encodeURIComponent(curPair)}&interval=${chartInterval}&limit=300`);
+    const res = await authFetch(`/api/bars?pair=${encodeURIComponent(curPair)}&interval=${chartInterval}&limit=300`);
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const rows = await res.json();
     if (!rows.length) { note.textContent = 'no bars yet — fetching…'; return; }
@@ -1174,6 +1174,16 @@ async function loadBars() {
   }
 }
 // ---------- end chart ----------
+
+// raw data fetch that carries the dashboard-key header too — the chart
+// loaders use it so a dead session cookie can never blank them again
+// (silent by design: no token prompt inside a data loader)
+function authFetch(url) {
+  const headers = {};
+  const tk = TOKEN.replace(/[^\x20-\x7E]/g, '');
+  if (tk) headers['x-athena-token'] = tk;
+  return fetch(url, { headers });
+}
 
 async function api(path, opts = {}) {
   const headers = { 'content-type': 'application/json' };
@@ -1875,6 +1885,10 @@ async function doLogin() {
     await api('/api/login', { method: 'POST',
       body: JSON.stringify({ token: v }) });
     inp.value = '';
+    // this browser is trusted until Sign out — storing the key means no
+    // more401 prompts anywhere (header auth rides along with the cookie)
+    localStorage.setItem('athena_token', v);
+    TOKEN = v;
     startApp();
   } catch (e) {
     err.textContent = (e.message || 'login failed').slice(0, 120);

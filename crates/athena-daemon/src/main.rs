@@ -281,6 +281,50 @@ fn session_ok(app: &App, id: &str) -> bool {
     map.contains_key(id)
 }
 
+fn sessions_path(data_dir: &std::path::Path) -> PathBuf {
+    data_dir.join("sessions.json")
+}
+
+/// Sessions survive restarts/deploys: an in-memory-only map logged
+/// every open tab out on each deploy — the owner's prompt loop.
+fn load_sessions(data_dir: &std::path::Path) -> HashMap<String, Instant> {
+    let mut out = HashMap::new();
+    let Ok(raw) = fs::read_to_string(sessions_path(data_dir)) else {
+        return out;
+    };
+    let Ok(map) = serde_json::from_str::<HashMap<String, u64>>(&raw) else {
+        return out;
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    for (id, ts) in map {
+        let age = now.saturating_sub(ts);
+        if age < SESSION_TTL.as_secs() {
+            out.insert(id, Instant::now() - Duration::from_secs(age));
+        }
+    }
+    out
+}
+
+fn persist_sessions(app: &App) {
+    let Ok(map) = app.sessions.lock() else {
+        return;
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let out: HashMap<String, u64> = map
+        .iter()
+        .map(|(id, t)| (id.clone(), now.saturating_sub(t.elapsed().as_secs())))
+        .collect();
+    if let Ok(json) = serde_json::to_string(&out) {
+        let _ = fs::write(sessions_path(&app.data_dir), json);
+    }
+}
+
 fn cookie_session(headers: &HeaderMap) -> Option<String> {
     let raw = headers.get(axum::http::header::COOKIE)?.to_str().ok()?;
     raw.split(';')
@@ -1116,6 +1160,7 @@ async fn h_login(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .insert(id.clone(), Instant::now());
+    persist_sessions(&app);   // survive restarts/deploys
     // Secure only behind TLS (Cloudflare sets x-forwarded-proto) — plain
     // LAN http must still work
     let secure = headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()) == Some("https");
@@ -1137,6 +1182,7 @@ async fn h_logout(
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&id);
+        persist_sessions(&app);
         println!("[auth] dashboard logout");
     }
     let cookie = "athena_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0";
@@ -1385,7 +1431,7 @@ fn main() -> Result<()> {
                 config_dir: cli.config_dir.clone(),
                 data_dir: cli.data_dir.clone(),
                 token: resolve_token(),
-                sessions: Mutex::new(HashMap::new()),
+                sessions: Mutex::new(load_sessions(&cli.data_dir)),
                 login_fails: Mutex::default(),
             });
             rt.block_on(async move {
@@ -1398,7 +1444,7 @@ fn main() -> Result<()> {
                 config_dir: cli.config_dir.clone(),
                 data_dir: cli.data_dir.clone(),
                 token: resolve_token(),
-                sessions: Mutex::new(HashMap::new()),
+                sessions: Mutex::new(load_sessions(&cli.data_dir)),
                 login_fails: Mutex::default(),
             });
             let rt = tokio::runtime::Runtime::new()?;
