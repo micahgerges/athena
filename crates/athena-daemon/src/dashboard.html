@@ -334,7 +334,12 @@
   .ls-head { font-family: var(--font-serif); font-size: 15.5px;
     font-weight: 600; color: var(--dim); margin: 2px 0 10px; }
   .ls-head .tv { font-family: var(--font-mono); font-weight: 400; }
-  .live-dot { color: var(--green); font-size: 10px; margin-right: 5px; }
+  .sd-rules { margin: 6px 0 10px; padding-left: 18px; }
+  .sd-rules li { font-size: 13px; line-height: 1.6; color: var(--txt);
+    margin-bottom: 5px; }
+  .inst-row { display: flex; gap: 14px; flex-wrap: wrap; align-items: center;
+    padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 12.5px;
+    color: var(--txt); }
   /* ---------- login gate ---------- */
   #loginView {
     position: fixed; inset: 0; background: var(--bg); z-index: 80;
@@ -707,10 +712,7 @@ try {
   </section>
 
   <section class="view" id="view-strategies" data-title="Strategies">
-  <div id="liveWrap">
-    <div class="ls-head">Running now <span class="tv" id="liveMeta"></span></div>
-    <div class="strat-grid" id="liveCards"></div>
-  </div>
+  <div class="strat-grid" id="stratCatalog"></div>
   <div class="ls-head" id="libHead">Library</div>
   <div class="controls" style="margin-bottom:10px" id="stratBar">
     <span class="chip click active" data-tag="all">All</span>
@@ -1816,30 +1818,42 @@ function renderStrategies() {
     `<span class="chip click${t === stratFilter ? ' active' : ''}" data-tag="${esc(t)}">${esc(t)}</span>`).join('');
   document.querySelectorAll('#stratBar .chip[data-tag]').forEach(c =>
     c.classList.toggle('active', c.dataset.tag === stratFilter));
+  const defs = Object.entries(STRATEGY_DEFS);
   document.getElementById('stratMeta').textContent =
-    `${((paperCache && paperCache.configs) || []).length} live · ${list.length} saved` +
+    `${defs.length} strategies · ${list.length} saved` +
     (tags.length ? ` · ${tags.length} tags` : '');
   const rows = stratFilter === 'all' ? list
     : list.filter(s => (s.tags || []).includes(stratFilter));
   const detail = document.getElementById('stratDetail');
   const grid = document.getElementById('stratCards');
   const empty = document.getElementById('stratEmpty');
-  const live = document.getElementById('liveWrap');
+  const cat = document.getElementById('stratCatalog');
   const libHead = document.getElementById('libHead');
   if (stratView === 'detail') {
     grid.style.display = 'none';
     empty.style.display = 'none';
-    live.style.display = 'none';
+    cat.style.display = 'none';
     libHead.style.display = 'none';
     detail.style.display = '';
   } else {
     detail.style.display = 'none';
-    live.style.display = '';
+    cat.style.display = '';
     libHead.style.display = '';
     grid.style.display = '';
     empty.style.display = list.length ? 'none' : '';
   }
-  renderLiveStrategies();
+  const pc = paperCache;
+  cat.innerHTML = defs.map(([k, s]) => {
+    const mine = strategyConfigs(k);
+    const open = mine.filter(c =>
+      pc && (pc.open || []).some(o => o.cfg_id === c.id)).length;
+    return `<div class="strat-card" data-def="${k}">
+      <div class="sc-title">${esc(s.name)}</div>
+      <div class="sc-src">${esc(s.evidence)}</div>
+      <div class="sc-tags">${s.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>
+      <div class="sc-date">${mine.length} config${mine.length === 1 ? '' : 's'}${open ? ` · ${open} open` : ''}</div>
+    </div>`;
+  }).join('');
   grid.innerHTML = rows.map(s => `
     <div class="strat-card" data-id="${esc(s.id)}">
       <div class="sc-title">${esc(s.title)}</div>
@@ -1926,71 +1940,110 @@ document.getElementById('stratCards').addEventListener('click', e => {
   const card = e.target.closest('.strat-card');
   if (card) showStrategy(card.dataset.id);
 });
-document.getElementById('liveCards').addEventListener('click', e => {
+document.getElementById('stratCatalog').addEventListener('click', e => {
   const card = e.target.closest('.strat-card');
-  if (card && card.dataset.live) showLiveStrategy(card.dataset.live);
+  if (card && card.dataset.def) showStrategyDef(card.dataset.def);
 });
 
-// ---------- live strategies: the configs Athena ACTUALLY trades ----------
-function renderLiveStrategies() {
-  const wrap = document.getElementById('liveCards');
-  if (!wrap) return;
-  const pc = paperCache;
-  const cfgs = (pc && pc.configs) || [];
-  const withPos = cfgs.filter(c =>
-    (pc.open || []).some(o => o.cfg_id === c.id)).length;
-  const meta = document.getElementById('liveMeta');
-  if (meta) meta.textContent = cfgs.length
-    ? `${cfgs.length} configs · ${withPos} with positions` : '';
-  wrap.innerHTML = cfgs.map(cf => {
-    const opens = (pc.open || []).filter(o => o.cfg_id === cf.id);
-    const trades = (pc.recent_trades || []).filter(t => t.cfg_id === cf.id);
-    const lastNet = trades.length ? Number(trades[0].net) : null;
-    return `<div class="strat-card" data-live="${esc(cf.id)}">
-      <div class="sc-title"><span class="live-dot">●</span>${esc(cf.label || cf.id)}</div>
-      <div class="sc-src">${esc(cf.producer)} · ${cf.horizon}h · k=${cf.k} · gate:${esc(cf.gate || 'none')}</div>
-      <div class="sc-tags"><span class="tag">${esc(cf.kind || '—')}</span>
-        <span class="tag">${esc(cf.pair)}</span>
-        ${opens.length ? `<span class="tag">${opens.length} open</span>` : ''}</div>
-      <div class="sc-date">${trades.length
-        ? `last trade ${lastNet >= 0 ? '+' : ''}${num(lastNet)}`
-        : 'no recent trades'}</div>
-    </div>`;
-  }).join('') || '<div class="dim" style="font-size:12.5px">no configs loaded</div>';
+// ---------- live strategies: the methodology Athena trades (documented
+// from config/paper.yaml — configs/trades join UNDER each strategy as
+// "instantiated by"; trades are evidence, not the strategy) ----------
+const STRATEGY_DEFS = {
+  mom20: {
+    name: 'Momentum flip',
+    tags: ['majors', 'momentum', 'walk-forward'],
+    evidence: 'the survivor — +74% pooled over5.8y walk-forward,8/12 windows',
+    desc: 'Trades momentum flips on the majors. Entries and exits fill at bar close plus round-trip costs (10bps fee +5bps slippage per side), mirroring the research backtest so live-window paper results stay comparable to the walk-forward evidence. A position opens only when conviction clears k × trailing volatility.',
+    rules: [
+      'entry: momentum signal (producer mom20), conviction ≥ k1.0 × trailing vol,48h horizon',
+      'sizing:25% of paper equity per position, stop_distance4% (gate sizing assumption)',
+      'exit stack: signal-flip · tp +8% · trail arms +4% then gives back10% of peak · max-hold168h disaster backstop',
+      'LLM exit review: mimo sees the open position every bar and may EXIT or HOLD only — never opens; deterministic exits always run first',
+    ],
+    note: 'BTC runs as the CONTROL: pooled-negative on walk-forward — kept live so the real feed reproduces the evidence (it should lose).',
+  },
+  ewma094: {
+    name: 'EWMA trend gate',
+    tags: ['majors', 'trend', 'gate', 'walk-forward'],
+    evidence: 'best walk-forward variant — +36% pooled',
+    desc: 'The EWMA runner with the SMA200 gate: the gate decides the trend context before the signal may act. Runs as the third evidence channel for the gate-vs-no-gate question the offline data argues about.',
+    rules: [
+      'entry: EWMA signal (producer ewma094) behind the SMA200 gate,48h horizon, k1.0',
+      'sizing:25% of paper equity, stop_distance4%',
+      'exit stack: shared (tp +8% · trail +4/10% · signal-flip ·168h backstop · LLM exit-only review)',
+    ],
+    note: '',
+  },
+  meme: {
+    name: 'Memecoin copy lane',
+    tags: ['memes', 'copy-trading', 'solana'],
+    evidence: 'scout TAKE verdicts → risk-gated entries (live since2026-12-01)',
+    desc: "The hunt loop's TAKE verdicts become queued entries — the SAME risk gate approves every one, never around it. The assessor's size_mult (0..1) scales the fraction down; bars are GeckoTerminal hourly candles. A meme drops out of the universe on exit — re-entry needs a FRESH take.",
+    rules: [
+      'entry: scout TAKE + safety checklist + risk gate; a take older than30m never enters',
+      'sizing:5% of paper equity per take × size_mult · max5 concurrent positions',
+      'exit stack: stop −20% · tp +30% · trail arms +25% giving back30% of peak ·72h backstop',
+      'horizon12 · fresh take required for re-entry',
+    ],
+    note: '',
+  },
+  exits: {
+    name: 'Dynamic exits + LLM review',
+    tags: ['shared', 'risk', 'llm'],
+    evidence: 'deterministic stack first · mimo may only exit earlier',
+    desc: 'Every position runs the deterministic exit stack first; the LLM review sits ON TOP and can only de-risk earlier. mimo never opens a position and never touches the risk gate — any review failure = HOLD.',
+    rules: [
+      'majors defaults: tp +8% · stop = gate stop_distance (−4%) · trail arms +4%, trails10% off peak · signal-flip exit on · max-hold168h disaster backstop',
+      'meme overrides: stop −20% · tp +30% · trail +25% / give back30% · max-hold72h',
+      'LLM review: every bar, EXIT or HOLD only; deterministic exits always run first',
+    ],
+    note: '',
+  },
+};
+
+function stratKeyOf(cf) {
+  if ((cf.kind || '') === 'meme') return 'meme';
+  if (cf.producer === 'ewma094') return 'ewma094';
+  if (cf.producer === 'mom20') return 'mom20';
+  return null;
 }
 
-function showLiveStrategy(id) {
-  const pc = paperCache || {};
-  const cf = (pc.configs || []).find(c => c.id === id);
-  if (!cf) return;
+function strategyConfigs(key) {
+  const cfgs = (paperCache && paperCache.configs) || [];
+  return key === 'exits' ? cfgs : cfgs.filter(c => stratKeyOf(c) === key);
+}
+
+function showStrategyDef(key) {
+  const s = STRATEGY_DEFS[key];
+  if (!s) return;
   stratView = 'detail';
-  const opens = (pc.open || []).filter(o => o.cfg_id === id);
-  const trades = (pc.recent_trades || []).filter(t => t.cfg_id === id);
+  const cfgs = strategyConfigs(key);
+  const opens = (paperCache && paperCache.open) || [];
+  const trades = (paperCache && paperCache.recent_trades) || [];
+  const rows = cfgs.map(c => {
+    const o = opens.find(x => x.cfg_id === c.id);
+    const t = trades.find(x => x.cfg_id === c.id);
+    return `<div class="inst-row">
+      <span class="kind">${esc(c.id)}</span>
+      <span class="ts">${esc(c.pair)}</span>
+      <span>${o ? `open · unreal ${num(o.unreal ?? 0)}` : 'idle'}</span>
+      <span class="ts">${t ? `last ${num(t.net)}` : 'no recent trade'}</span>
+    </div>`;
+  }).join('');
   const d = document.getElementById('stratDetail');
   d.innerHTML = `
     <div class="controls" style="margin-bottom:4px">
       <button class="hbtn" id="sdBack">← Back</button>
-      <span class="dim" style="font-size:11.5px;align-self:center">system strategy · config/paper.yaml</span>
     </div>
-    <div class="sd-title"><span class="live-dot">●</span>${esc(cf.label || cf.id)}</div>
-    <div class="sc-tags">
-      <span class="tag">${esc(cf.kind || '—')}</span>
-      <span class="tag">${esc(cf.pair)}</span>
-      <span class="tag">${esc(cf.producer)}</span>
-      <span class="tag">${cf.horizon}h horizon</span>
-      <span class="tag">k=${cf.k}</span>
-      <span class="tag">gate: ${esc(cf.gate || 'none')}</span>
-    </div>
-    <div class="sd-notes">${opens.length
-      ? 'Open position:\n' + opens.map(o =>
-          `${labelFor(o.pair)} · qty ${Number(o.qty).toFixed(4)} · entry ${num(o.entry_px)}` +
-          ` · now ${o.now_px != null ? num(o.now_px) : '–'}` +
-          ` · unreal ${o.unreal != null ? num(o.unreal) : '–'}`).join('\n')
-      : 'No open position right now.'}</div>
-    <div class="sd-meta">recent trades: ${trades.length
-      ? trades.slice(0, 3).map(t =>
-          `${(t.closed || '').slice(5, 16)} ${num(t.net)} (${esc(t.reason || '')})`).join(' · ')
-      : 'none in the last window'}</div>`;
+    <div class="sd-title">${esc(s.name)}</div>
+    <div class="sc-tags">${s.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>
+    <div class="sd-meta" style="margin:2px 0 8px">${esc(s.evidence)}</div>
+    <div class="sd-notes">${esc(s.desc)}</div>
+    <div class="ls-head" style="font-size:13.5px;margin-top:12px">Rules</div>
+    <ul class="sd-rules">${s.rules.map(r => `<li>${esc(r)}</li>`).join('')}</ul>
+    ${s.note ? `<div class="sd-meta">${esc(s.note)}</div>` : ''}
+    <div class="ls-head" style="font-size:13.5px;margin-top:14px">Instantiated by</div>
+    ${rows || '<div class="sd-meta">no configs</div>'}`;
   d.querySelector('#sdBack').addEventListener('click', () => {
     stratView = 'grid';
     renderStrategies();
