@@ -14,6 +14,8 @@
     --dim: #b0aea5; --muted: #87867f;
     --hover: #30302e;
     --hover-dark: #242322;   /* hover = DARKER than the selected pill */
+    --err: #eba39b;          /* soft red text (dark themes) */
+    --warn: #e0977f;         /* soft amber text (dark themes) */
     --green: #3fb96f; --amber: #d9a441; --red: #e5484d; --blue: #5b9dff;
     /* type mix: SERIF = the fancy professional voice (wordmark + view
        titles), MONO = the techy terminal voice (all regular text) */
@@ -310,7 +312,7 @@
     font-family: inherit;
   }
   .login-card input:focus { outline: none; border-color: var(--blue); }
-  .lg-err { color: #eba39b; font-size: 12px; min-height: 15px; }
+  .lg-err { color: var(--err); font-size: 12px; min-height: 15px; }
   .login-card button { width: 100%; }
   /* ---------- views (one visible at a time) ---------- */
   .view { display: none; }
@@ -364,8 +366,8 @@
     font-family: inherit;   /* mono, like all regular text */
   }
   button:hover { border-color: var(--blue); }
-  button.danger { background: rgba(229,72,77,.12); border-color: rgba(229,72,77,.45); color: #eba39b; }
-  button.warn   { background: rgba(217,164,65,.10); border-color: rgba(217,164,65,.4);  color: #e0977f; }
+  button.danger { background: rgba(229,72,77,.12); border-color: rgba(229,72,77,.45); color: var(--err); }
+  button.warn   { background: rgba(217,164,65,.10); border-color: rgba(217,164,65,.4);  color: var(--warn); }
   /* border-collapse:separate — collapse silently kills border-radius,
      so the tables never looked rounded like the other widgets */
   table { width: 100%; border-collapse: separate; border-spacing: 0;
@@ -417,7 +419,7 @@
   .cmsg.assistant { color: var(--txt); padding: 0 4px; }
   .cmsg.sys { color: var(--dim); font-family: var(--font-mono); font-size: 12px;
               text-align: center; }
-  .cmsg.err { color: #eba39b; font-family: var(--font-mono); font-size: 12.5px; }
+  .cmsg.err { color: var(--err); font-family: var(--font-mono); font-size: 12.5px; }
   /* copy affordance under each reply (Claude's action row, minimal) */
   .cact { align-self: flex-end; }
   .cact button { background: none; border: none; padding: 3px 7px; cursor: pointer;
@@ -478,6 +480,34 @@ try {
     R0.style.setProperty('--line', '#1d1d1c');
     R0.style.setProperty('--hover', '#1f1f1e');
     R0.style.setProperty('--hover-dark', '#141414');
+  } else if (AP0.theme === 'cream') {
+    R0.style.setProperty('--bg', '#faf9f5');
+    R0.style.setProperty('--card', '#faf9f5');
+    R0.style.setProperty('--line', '#e3e1d7');
+    R0.style.setProperty('--txt', '#141413');
+    R0.style.setProperty('--dim', '#5f5e57');
+    R0.style.setProperty('--hover', '#eeece2');
+    R0.style.setProperty('--hover-dark', '#dedcd1');
+    R0.style.setProperty('--green', '#15803d');
+    R0.style.setProperty('--red', '#dc2626');
+    R0.style.setProperty('--amber', '#b45309');
+    R0.style.setProperty('--blue', '#1f6feb');
+    R0.style.setProperty('--err', '#b3261e');
+    R0.style.setProperty('--warn', '#8a4b12');
+  } else if (AP0.theme === 'white') {
+    R0.style.setProperty('--bg', '#ffffff');
+    R0.style.setProperty('--card', '#ffffff');
+    R0.style.setProperty('--line', '#e5e5e5');
+    R0.style.setProperty('--txt', '#171717');
+    R0.style.setProperty('--dim', '#5e5e5e');
+    R0.style.setProperty('--hover', '#f2f2f2');
+    R0.style.setProperty('--hover-dark', '#e5e5e5');
+    R0.style.setProperty('--green', '#15803d');
+    R0.style.setProperty('--red', '#dc2626');
+    R0.style.setProperty('--amber', '#b45309');
+    R0.style.setProperty('--blue', '#1f6feb');
+    R0.style.setProperty('--err', '#b3261e');
+    R0.style.setProperty('--warn', '#8a4b12');
   }
   if (AP0.iface === 'sans') R0.style.setProperty('--font-mono',
     'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif');
@@ -696,6 +726,8 @@ try {
             <div class="ap-ctl">
               <span class="chip click" data-ap="theme" data-val="dark">Dark</span>
               <span class="chip click" data-ap="theme" data-val="pitch">Pitch black</span>
+              <span class="chip click" data-ap="theme" data-val="cream">Cream</span>
+              <span class="chip click" data-ap="theme" data-val="white">White</span>
             </div>
           </div>
           <h3>Type</h3>
@@ -940,6 +972,7 @@ async function bootTools(pair) {
           separator: { color: '#30302e' },
         });
       } catch (e) { console.error('kline styles', e); }
+      applyChartAppearance();   // theme-aware colors over the literals
       // v10 DataLoader: the library PULLS from our /api/bars and we push
       // live bars through subscribeBar (30s poll) — mints included,
       // because the ticker IS our pair/mint, no exchange listing needed
@@ -1872,44 +1905,82 @@ let AP = Object.assign({}, AP_DEFS);
 try { Object.assign(AP, JSON.parse(localStorage.getItem('athena_appearance') || '{}')); }
 catch (e) { /* corrupt store → defaults */ }
 
-function themeBg() { return AP.theme === 'pitch' ? '#000000' : '#141413'; }
+// every palette in one place (css vars + chart engine colors);
+// keep the pre-paint subset in the HEAD script in sync for dark/pitch/
+// cream/white — chart-only keys: grid, chartText, dimHigh, mutedHigh
+const THEMES = {
+  dark: { bg: '#141413', card: '#1f1e1d', line: '#30302e', txt: '#faf9f5',
+    dim: '#b0aea5', muted: '#87867f', hover: '#30302e', 'hover-dark': '#242322',
+    green: '#3fb96f', red: '#e5484d', amber: '#d9a441', blue: '#5b9dff',
+    err: '#eba39b', warn: '#e0977f',
+    grid: '#30302e', chartText: '#b0aea5',
+    dimHigh: '#e8e6dc', mutedHigh: '#c6c4ba' },
+  pitch: { bg: '#000000', card: '#0b0b0a', line: '#1d1d1c', txt: '#faf9f5',
+    dim: '#b0aea5', muted: '#87867f', hover: '#1f1f1e', 'hover-dark': '#141414',
+    green: '#3fb96f', red: '#e5484d', amber: '#d9a441', blue: '#5b9dff',
+    err: '#eba39b', warn: '#e0977f',
+    grid: '#1d1d1c', chartText: '#b0aea5',
+    dimHigh: '#e8e6dc', mutedHigh: '#c6c4ba' },
+  cream: { bg: '#faf9f5', card: '#faf9f5', line: '#e3e1d7', txt: '#141413',
+    dim: '#5f5e57', muted: '#87867f', hover: '#eeece2', 'hover-dark': '#dedcd1',
+    green: '#15803d', red: '#dc2626', amber: '#b45309', blue: '#1f6feb',
+    err: '#b3261e', warn: '#8a4b12',
+    grid: '#e6e4da', chartText: '#5f5e57',
+    dimHigh: '#3d3c37', mutedHigh: '#57564f' },
+  white: { bg: '#ffffff', card: '#ffffff', line: '#e5e5e5', txt: '#171717',
+    dim: '#5e5e5e', muted: '#8a8a8a', hover: '#f2f2f2', 'hover-dark': '#e5e5e5',
+    green: '#15803d', red: '#dc2626', amber: '#b45309', blue: '#1f6feb',
+    err: '#b3261e', warn: '#8a4b12',
+    grid: '#e8e8e8', chartText: '#5e5e5e',
+    dimHigh: '#3a3a3a', mutedHigh: '#555555' },
+};
+const curTheme = () => THEMES[AP.theme] || THEMES.dark;
+function themeBg() { return curTheme().bg; }
 
 function applyChartAppearance() {
-  const g = AP.chartGrid !== 'off' ? '#30302e' : 'transparent';
-  const bg = themeBg();
+  const t = curTheme();
+  const g = AP.chartGrid !== 'off' ? t.grid : 'transparent';
   if (chart) { try {
     chart.applyOptions({
       grid: { vertLines: { color: g }, horzLines: { color: g } },
-      layout: { background: { color: bg } },
+      layout: { background: { color: t.bg }, textColor: t.chartText },
+      rightPriceScale: { borderColor: t.grid },
+      timeScale: { borderColor: t.grid },
     });
   } catch (e) { /* engine not ready */ } }
   if (kc) { try {
-    kc.setStyles({ grid: { horizontal: { color: g }, vertical: { color: g } } });
+    kc.setStyles({
+      grid: { horizontal: { color: g }, vertical: { color: g } },
+      xAxis: { tickText: { color: t.chartText } },
+      yAxis: { tickText: { color: t.chartText } },
+      separator: { color: t.grid },
+    });
   } catch (e) { /* engine not ready */ } }
 }
 
 function applyAppearance() {
+  const t = curTheme();
   const R = document.documentElement;
-  const set = (k, v) => R.style.setProperty(k, v);
-  const clr = k => R.style.removeProperty(k);
-  if (AP.theme === 'pitch') {
-    set('--bg', '#000000'); set('--card', '#0b0b0a');
-    set('--line', '#1d1d1c'); set('--hover', '#1f1f1e');
-    set('--hover-dark', '#141414');
-  } else {
-    ['--bg', '--card', '--line', '--hover', '--hover-dark'].forEach(clr);
-  }
-  if (AP.iface === 'sans') set('--font-mono',
+  // full palette (css vars); grid/chartText/dimHigh/mutedHigh are
+  // consumed below / by applyChartAppearance, harmless to set as vars
+  Object.entries(t).forEach(([k, v]) => R.style.setProperty('--' + k, v));
+  if (AP.iface === 'sans') R.style.setProperty('--font-mono',
     'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif');
-  else clr('--font-mono');
-  if (AP.chatFont === 'mono') set('--chat-font', 'var(--font-mono)');
-  else clr('--chat-font');
-  if (AP.chatW !== '760') set('--chat-w', AP.chatW + 'px'); else clr('--chat-w');
-  if (AP.contrast === 'high') { set('--dim', '#e8e6dc'); set('--muted', '#c6c4ba'); }
-  else { clr('--dim'); clr('--muted'); }
+  else R.style.removeProperty('--font-mono');
+  if (AP.chatFont === 'mono') R.style.setProperty('--chat-font', 'var(--font-mono)');
+  else R.style.removeProperty('--chat-font');
+  if (AP.chatW !== '760') R.style.setProperty('--chat-w', AP.chatW + 'px');
+  else R.style.removeProperty('--chat-w');
+  if (AP.contrast === 'high') {
+    R.style.setProperty('--dim', t.dimHigh);
+    R.style.setProperty('--muted', t.mutedHigh);
+  } else {
+    R.style.removeProperty('--dim');
+    R.style.removeProperty('--muted');
+  }
   R.classList.toggle('reduce-motion', AP.motion === 'reduced');
   const tb = document.getElementById('toolsBox');
-  if (tb) tb.style.background = themeBg();
+  if (tb) tb.style.background = t.bg;
   applyChartAppearance();
 }
 
