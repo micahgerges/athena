@@ -21,8 +21,10 @@ services:
       - "--interval"
       - "30"
     ports:
-      # LAN-reachable: http://192.168.0.100:7788/ — controls still require
-      # the dashboard token (browser prompts once; GETs are read-only).
+      # LAN-reachable: http://192.168.0.100:7788/ — EVERYTHING needs the
+      # dashboard key now: login page → HttpOnly session cookie (Secure
+      # auto-set behind Cloudflare's x-forwarded-proto), or the
+      # x-athena-token header for scripts/curl. GETs are no longer open.
       - "7788:7788"
     environment:
       TORCH_DEVICE: ${TORCH_DEVICE:-cpu}

@@ -251,6 +251,29 @@
   }
   .key-row input:focus { outline: none; border-color: var(--blue); }
   .key-row .hbtn { padding: 6px 12px; font-size: 12px; }
+  /* ---------- login gate ---------- */
+  #loginView {
+    position: fixed; inset: 0; background: var(--bg); z-index: 80;
+    display: none; align-items: center; justify-content: center;
+  }
+  .login-card {
+    width: min(330px, 90vw); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 14px; padding: 26px 24px;
+    box-shadow: 0 24px 64px rgba(0,0,0,.6);
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .login-mark {
+    font-family: var(--font-serif); font-size: 24px; font-weight: 600;
+    color: var(--txt); letter-spacing: .3px;
+  }
+  .login-card input {
+    background: var(--bg); border: 1px solid var(--line); color: var(--txt);
+    border-radius: 8px; padding: 10px 12px; font-size: 13.5px;
+    font-family: inherit;
+  }
+  .login-card input:focus { outline: none; border-color: var(--blue); }
+  .lg-err { color: #eba39b; font-size: 12px; min-height: 15px; }
+  .login-card button { width: 100%; }
   /* ---------- views (one visible at a time) ---------- */
   .view { display: none; }
   .view.active { display: block; }
@@ -589,6 +612,7 @@
           <div class="menu-item" data-engine="tv">TradingView</div>
           <h3>Account</h3>
           <div class="menu-item" id="miToken">Dashboard token…</div>
+          <div class="menu-item" id="miLogout">Sign out</div>
         </div>
         <div class="pane" id="pane-keys" style="display:none">
           <h3>API keys</h3>
@@ -620,6 +644,20 @@
         </div>
       </div>
     </div>
+  </div>
+</div>
+<!-- login gate: nothing renders until the dashboard key is entered -->
+<div id="loginView">
+  <div class="login-card">
+    <div class="login-mark">Athena</div>
+    <div class="dim" style="font-size:12.5px;margin-bottom:16px">
+      dashboard key required
+    </div>
+    <input type="password" id="lgIn" placeholder="dashboard key"
+           autocomplete="current-password"
+           onkeydown="if(event.key==='Enter')doLogin()">
+    <div class="lg-err" id="lgErr"></div>
+    <button id="lgBtn" onclick="doLogin()">Sign in</button>
   </div>
 </div>
 <script src="/vendor/lightweight-charts.js"></script>
@@ -1119,7 +1157,7 @@ async function api(path, opts = {}) {
   if (TOKEN) headers['x-athena-token'] = TOKEN;
   const res = await fetch(path, { ...opts, headers });
   if (res.status === 401 || res.status === 403) {
-    if (confirm('Controls need the dashboard token. OK to enter it now.')) {
+    if (confirm('Dashboard key required. OK to enter it now.')) {
       TOKEN = prompt('DASHBOARD_TOKEN:');
       if (TOKEN) localStorage.setItem('athena_token', TOKEN.trim());
       TOKEN = (TOKEN || '').trim();
@@ -1712,6 +1750,10 @@ async function clearKey(name) {
     loadKeys();
   } catch (e) { alert(String(e.message || e)); }
 }
+document.getElementById('miLogout').addEventListener('click', async () => {
+  try { await api('/api/logout', { method: 'POST' }); } catch (e) { /* cookie may be gone */ }
+  location.reload();   // boot gate re-runs → login page
+});
 
 // ---------- settings toggles + hideable rails ----------
 let notifyCache = null;
@@ -1754,13 +1796,49 @@ document.getElementById('chatsHdr').addEventListener('click', () =>
   setChatsCollapsed(document.getElementById('sideChats').style.display !== 'none'));
 if (localStorage.getItem('athena_chats_collapsed')) setChatsCollapsed(true);
 
-initChart();
-refresh();
-refreshSessions();
-renderMsgs([]);
-if (chatSid) loadChat(chatSid);
-setInterval(refresh, 5000);
-setInterval(loadBars, 15000);
+// boot gate: the login page shows until /api/auth says we're in
+// (cookie set by POST /api/login; scripts can also pass the header)
+async function bootAuth() {
+  try {
+    const a = await api('/api/auth');
+    if (a && a.authed) return startApp();
+  } catch (e) { /* daemon unreachable — the login page still shows */ }
+  document.getElementById('loginView').style.display = 'flex';
+  document.getElementById('lgIn').focus();
+}
+function startApp() {
+  if (window.__athenaBooted) return;
+  window.__athenaBooted = true;
+  document.getElementById('loginView').style.display = 'none';
+  initChart();
+  refresh();
+  refreshSessions();
+  renderMsgs([]);
+  if (chatSid) loadChat(chatSid);
+  setInterval(refresh, 5000);
+  setInterval(loadBars, 15000);
+}
+async function doLogin() {
+  const inp = document.getElementById('lgIn');
+  const btn = document.getElementById('lgBtn');
+  const err = document.getElementById('lgErr');
+  const v = (inp.value || '').trim();
+  if (!v) return;
+  err.textContent = '';
+  btn.disabled = true;
+  try {
+    await api('/api/login', { method: 'POST',
+      body: JSON.stringify({ token: v }) });
+    inp.value = '';
+    startApp();
+  } catch (e) {
+    err.textContent = (e.message || 'login failed').slice(0, 120);
+    inp.select();
+  } finally {
+    btn.disabled = false;
+  }
+}
+bootAuth();
 </script>
 </body>
 </html>
