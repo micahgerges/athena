@@ -802,6 +802,53 @@ def cmd_selftest(args) -> int:
         check("lse cache ttl prevents refetch",
               r1 == r2 and len(calls) == 1, str(calls))
 
+    # 28) world cache (Laya efficiency) + ensemble policy (registered rules)
+    wcalls: list = []
+
+    def fake_world(system, user, temp):
+        wcalls.append(1)
+        return ('{"crowd": "early", "narrative": "strong", '
+                '"archetype_flags": [], "novelty": "routine", "one_line": "x"}')
+
+    with tempfile.TemporaryDirectory() as td:
+        cp = str(pathlib.Path(td) / "world.json")
+        d1 = {"mint": "MINTA", "symbol": "A", "safety": {}}
+        w1 = dl.world_read(d1, completion=fake_world, cache_path=cp)
+        w2 = dl.world_read(d1, completion=fake_world, cache_path=cp)
+        check("world cache prevents repeat mimo calls",
+              w1 is not None and w2 == w1 and len(wcalls) == 1, str(wcalls))
+        blob = _json.loads(pathlib.Path(cp).read_text())
+        blob["MINTA"]["ts"] = time.time() - (dl.WORLD_TTL_HOURS + 1) * 3600
+        pathlib.Path(cp).write_text(_json.dumps(blob))
+        dl.world_read(d1, completion=fake_world, cache_path=cp)
+        check("world cache ttl expiry refetches", len(wcalls) == 2, str(wcalls))
+        w3 = dl.world_read({"symbol": "B"}, completion=fake_world, cache_path=cp)
+        check("world cache mintless always fetches",
+              w3 is not None and len(wcalls) == 3, str(wcalls))
+
+    L_take = {"verdict": "take", "conviction": 80, "size_mult": 0.8,
+              "reasons": ["l1"]}
+    M_take = {"verdict": "take", "conviction": 60, "size_mult": 0.5}
+    both = dl.combine(L_take, M_take)
+    check("ensemble: take needs both, min conviction/size",
+          both["verdict"] == "take" and both["conviction"] == 60
+          and both["size_mult"] == 0.5, str(both))
+    check("ensemble: reject dominates either side",
+          dl.combine(L_take, {"verdict": "reject", "conviction": 90})["verdict"] == "reject"
+          and dl.combine({"verdict": "reject", "conviction": 40},
+                         M_take)["verdict"] == "reject")
+    solo = dl.combine(L_take, None)
+    check("ensemble: mimo absent never takes",
+          solo["verdict"] == "watch" and solo["size_mult"] == 0.0, str(solo))
+    weak = dl.combine({"verdict": "take", "conviction": 40,
+                       "size_mult": 0.8, "reasons": []},
+                      {"verdict": "take", "conviction": 50, "size_mult": 0.5})
+    check("ensemble: confidence floor downgrades",
+          weak["verdict"] == "watch" and weak["size_mult"] == 0.0, str(weak))
+    check("ensemble: disagreement → watch",
+          dl.combine(L_take, {"verdict": "watch", "conviction": 55,
+                              "size_mult": 0.4})["verdict"] == "watch")
+
     if failures:
         print(f"selftest: {len(failures)} FAILED ({failures})")
         return 1

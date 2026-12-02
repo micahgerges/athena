@@ -353,7 +353,7 @@ def run_once(config_dir: pathlib.Path,
     events: list[str] = []
     stats = {"trending": 0, "safe": 0, "vetoed": 0, "assessed": 0,
              "cooldown": 0, "fail_cooldown": 0, "takes": 0, "watches": 0,
-             "rejects": 0, "shadow_n": 0, "shadow_agree": 0}
+             "rejects": 0, "shadow_n": 0, "shadow_agree": 0, "ens_take": 0}
 
     from . import safety, social
 
@@ -433,7 +433,8 @@ def run_once(config_dir: pathlib.Path,
         return events, stats
 
     def write_row(row: dict, dossier: dict | None, assessment: dict | None,
-                  status: str, shadow: dict | None = None) -> None:
+                  status: str, shadow: dict | None = None,
+                  ensemble: dict | None = None) -> None:
         with cand_path.open("a") as f:
             f.write(json.dumps({
                 "ts": dt.datetime.now(dt.timezone.utc).isoformat(
@@ -444,6 +445,7 @@ def run_once(config_dir: pathlib.Path,
                 "dossier": dossier,
                 "assessment": assessment,
                 "shadow_assessment": shadow,
+                "ensemble_verdict": ensemble,
             }, default=str) + "\n")
 
     # fail-cooldown first: don't re-vet the same coin every pass (faster
@@ -490,28 +492,37 @@ def run_once(config_dir: pathlib.Path,
             write_row(row, dossier, None, "assess_error")
             continue
         # SHADOW: Laya votes in parallel on the same dossier — journaled
-        # next to mimo's verdict, NEVER used for behavior (shadow mode)
+        # next to mimo's verdict, NEVER used for behavior (shadow mode).
+        # ENSEMBLE: the registered combination policy (pure, free) runs
+        # on both votes and is recorded as what WOULD decide when the
+        # paired data earns the live flip.
         from . import decision_layer as dl
         shadow = dl.assess_shadow(dossier)
+        ensemble = dl.combine(shadow, verdict)
         stats["shadow_n"] += 1
         if shadow.get("verdict") == verdict["verdict"]:
             stats["shadow_agree"] += 1
+        if ensemble.get("verdict") == "take":
+            stats["ens_take"] += 1
         stats["assessed"] += 1
         stats["takes" if verdict["verdict"] == "take"
               else "watches" if verdict["verdict"] == "watch"
               else "rejects"] += 1
         write_row(row, dossier, verdict,
-                  f"assessed_{verdict['verdict']}", shadow=shadow)
+                  f"assessed_{verdict['verdict']}",
+                  shadow=shadow, ensemble=ensemble)
         shadow_note = (f" · shadow={shadow.get('verdict')}"
                        f"({shadow.get('conviction', '?')})"
                        if shadow.get("verdict") else " · shadow=err")
         events.append(
             f"SCOUT {row['symbol']} → {verdict['verdict'].upper()} "
             f"(conviction {verdict['conviction']}, size ×"
-            f"{verdict['size_mult']:.2f}){shadow_note} — "
+            f"{verdict['size_mult']:.2f}){shadow_note} · ens="
+            f"{ensemble.get('verdict')} — "
             f"{'; '.join(verdict['reasons'][:2]) or 'no reasons given'}")
 
     shadow_bit = (f" · shadow agree {stats['shadow_agree']}/{stats['shadow_n']}"
+                  f" · ens-take {stats.get('ens_take', 0)}"
                   if stats.get("shadow_n") else "")
     events.append(
         f"SCOUT pass: {stats['trending']} trending · {stats['safe']} safe · "

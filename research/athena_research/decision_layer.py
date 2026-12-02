@@ -113,6 +113,13 @@ EXIT_QUESTIONS: dict = {
 HARD_FLAGS = {"impersonation", "known-scam", "rug", "wash-network",
               "malicious-contract", "honeypot"}
 
+# World knowledge is an ASSET property, not a per-decision fact — cache
+# it per mint (owner: "adding [mimo] as a requirement for how laya is
+# used literally removes the efficiency and speed part of using laya").
+# First touch pays the mimo call; every later vote is pure Laya speed.
+WORLD_TTL_HOURS = 48.0
+_WORLD_CACHE = "/app/data/copy/world_cache.json"
+
 WORLD_SYSTEM = (
     "You are the world-knowledge reader for a memecoin/tokenized-asset "
     "trading system. Given a dossier of FACTS, return ONLY a JSON object "
@@ -127,12 +134,26 @@ WORLD_SYSTEM = (
 )
 
 
-def world_read(dossier: dict, completion=None) -> dict | None:
+def world_read(dossier: dict, completion=None,
+               cache_path: str | None = _WORLD_CACHE) -> dict | None:
     """mimo's world-knowledge read (System 2) as TYPED context that feeds
     Laya's state — the owner's requirement: keep general-knowledge
     reasoning, ESPECIALLY for memecoins and tokenized stocks (novel assets
-    a narrow fine-tune cannot know). Fail-safe: a dead LLM means no
-    context, never a broken decision."""
+    a narrow fine-tune cannot know). CACHED per mint (world knowledge is
+    an asset property) so repeat decisions never wait on mimo.
+    Fail-safe: a dead LLM means no context, never a broken decision."""
+    mint = str(dossier.get("mint") or "")
+
+    # cache hit (fresh) → zero mimo calls, pure Laya speed
+    if cache_path and mint:
+        try:
+            blob = json.loads(pathlib.Path(cache_path).read_text())
+            hit = blob.get(mint)
+            if hit and time.time() - float(hit.get("ts", 0)) < WORLD_TTL_HOURS * 3600:
+                return hit.get("read")
+        except Exception:  # noqa: BLE001 — missing/corrupt cache → fetch
+            pass
+
     try:
         if completion is None:
             from . import reflect
@@ -155,11 +176,28 @@ def world_read(dossier: dict, completion=None) -> dict | None:
             narrative = "none"
         if novelty not in ("routine", "unusual", "first-of-kind"):
             novelty = "routine"
-        return {"crowd": crowd, "narrative": narrative,
+        read = {"crowd": crowd, "narrative": narrative,
                 "novelty": novelty, "archetype_flags": flags,
                 "one_line": one_line}
     except Exception:  # noqa: BLE001
         return None
+
+    # cache write (best-effort; never fails the decision)
+    if cache_path and mint:
+        try:
+            p = pathlib.Path(cache_path)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            blob = {}
+            if p.exists():
+                try:
+                    blob = json.loads(p.read_text())
+                except Exception:  # noqa: BLE001
+                    blob = {}
+            blob[mint] = {"ts": time.time(), "read": read}
+            p.write_text(json.dumps(blob, default=str))
+        except Exception:  # noqa: BLE001
+            pass
+    return read
 
 
 def assess_shadow(dossier: dict, min_conf: float = 0.55, agent=None,
@@ -325,6 +363,48 @@ def verdict_from(answers: dict, min_conf: float = 0.55) -> dict:
         "conviction": int(round(conf * 100)),
         "size_mult": round(size_mult, 2),
         "reasons": reasons,
+    }
+
+
+def combine(laya: dict, mimo: dict | None, min_conf: float = 0.55) -> dict:
+    """THE PRODUCTION ENSEMBLE POLICY — registered, code-owned (owner:
+    "build that"). Merges the two voters conservatively; shadow-recorded
+    until the paired data earns the live flip. Pure function, zero cost.
+
+    Rules:
+      R1  reject dominates — either side says reject → reject
+      R2  take needs BOTH votes (mimo absent → never a take)
+      R3  everything else → watch (disagreement is not conviction)
+      R4  conviction = the weaker voice (min)
+      R5  size_mult = the smaller ask (never grows)
+      R6  confidence floor: combined conviction < floor → watch
+    """
+    lv = laya.get("verdict") or "watch"
+    mv = (mimo or {}).get("verdict")
+    lc = int(laya.get("conviction") or 0)
+    mc = int((mimo or {}).get("conviction") or 0)
+    ls = float(laya.get("size_mult") or 0.0)
+    ms = float((mimo or {}).get("size_mult") or 0.0)
+    reasons = [f"ens-laya: {r}" for r in (laya.get("reasons") or [])[:3]]
+    if mimo:
+        reasons.append(f"ens-mimo: {mv} ({mc})")
+
+    if lv == "reject" or mv == "reject":
+        verdict = "reject"
+    elif lv == "take" and mv == "take":
+        verdict = "take"
+    else:
+        verdict = "watch"
+    conviction = min(lc, mc) if mimo else lc
+    # conviction is 0-100 (the voters' scale); the floor arrives as 0-1
+    if verdict == "take" and conviction < min_conf * 100:
+        verdict = "watch"
+    size_mult = round(min(ls, ms), 2) if verdict == "take" else 0.0
+    return {
+        "verdict": verdict,
+        "conviction": conviction,
+        "size_mult": size_mult,
+        "reasons": reasons or ["ens: no reasons"],
     }
 
 
