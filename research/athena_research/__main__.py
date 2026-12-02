@@ -1060,8 +1060,12 @@ def cmd_rwa(args) -> int:
     """Tokenized-stock vs underlying peg analysis (RWA lane)."""
     from . import rwa
 
-    return rwa.run(args.token, args.underlying, network=args.network,
-                   hours=args.hours)
+    try:
+        return rwa.run(args.token, args.underlying, network=args.network,
+                       hours=args.hours)
+    except RuntimeError as e:      # feed gaps / rate limits → clean line
+        print(f"rwa: {e}")
+        return 1
 
 
 def cmd_lse(args) -> int:

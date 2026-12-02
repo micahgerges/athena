@@ -71,6 +71,61 @@ def _cache(name: str, builder, ttl: float = 86400.0):
     return lse_mod._cached(name, builder, ttl=ttl)
 
 
+GECKO = "https://api.geckoterminal.com/api/v2"
+
+
+def _gecko_get(url: str, retries: int = 1):
+    """Gecko GET (30 req/min free) — one patient retry on429."""
+    import time as _time
+
+    import requests
+    hdr = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
+    for attempt in range(retries + 1):
+        r = requests.get(url, headers=hdr, timeout=25)
+        if r.status_code == 429 and attempt < retries:
+            _time.sleep(20)          # their bucket refills fast
+            continue
+        r.raise_for_status()
+        return r.json()
+    raise RuntimeError("gecko rate-limited twice — retry shortly")
+
+
+def gecko_pool(network: str, mint: str) -> str:
+    """Deepest Gecko pool for a mint (per-token endpoint — their SEARCH
+    index misses xStocks; this endpoint has them: NVDAx/SPYx =20 pools)."""
+    d = _gecko_get(f"{GECKO}/networks/{network}/tokens/{mint}/pools")
+    pools = d.get("data") or []
+    if not pools:
+        raise RuntimeError(
+            f"no Gecko pools for {mint[:14]}… — token not covered (feed gap)")
+    best = max(pools, key=lambda p: float(
+        (p.get("attributes") or {}).get("reserve_in_usd") or 0))
+    pid = str(best.get("id") or "")
+    return pid.split("_", 1)[1] if "_" in pid else pid
+
+
+def gecko_hourly(network: str, pool: str, hours: int) -> list[tuple[int, float]]:
+    """Hourly closes [(unix_s, price)], last `hours` (session gaps for
+    the underlying are normal; token trades24/7)."""
+    limit = min(hours + 48, 1000)
+    d = _gecko_get(
+        f"{GECKO}/networks/{network}/pools/{pool}/ohlcv/hour"
+        f"?aggregate=1&limit={limit}")
+    rows = ((d.get("data") or {}).get("attributes") or {}).get("ohlcv_list") or []
+    cutoff = int((dt.datetime.now(dt.timezone.utc)
+                  - dt.timedelta(hours=hours)).timestamp())
+    out = []
+    for r in rows:
+        if len(r) >= 5:
+            try:
+                ts = int(r[0])
+                if ts >= cutoff:
+                    out.append((ts, float(r[4])))
+            except (TypeError, ValueError):
+                continue
+    return sorted(out)
+
+
 def _underlying_hourly(symbol: str, hours: int) -> list[tuple[int, float]]:
     """LSE hourly closes → [(unix_ts, price)] (session gaps kept: the
     peg join treats absence as 'market closed', not 'price died')."""
@@ -112,14 +167,15 @@ def _underlying_hourly(symbol: str, hours: int) -> list[tuple[int, float]]:
 
 
 def _token_hourly(mint: str, network: str, hours: int) -> list[tuple[int, float]]:
-    """Gecko hourly closes for the token via our bars helpers."""
-    from . import bars as bars_mod
+    """Token hourly closes via Gecko's per-token pools endpoint (works
+    for xStocks even though their SEARCH index misses them)."""
+    cache_key = f"rwa-tok-{mint[:20]}-{hours}"
 
-    pool = bars_mod.gecko_pool_for(network, mint)
-    gecko = bars_mod.fetch_gecko(network, pool, 60, min(hours + 48, 1000))
-    cutoff = int((dt.datetime.now(dt.timezone.utc)
-                  - dt.timedelta(hours=hours)).timestamp())
-    return sorted((b.time, b.close) for b in gecko if b.time >= cutoff)
+    def fetch() -> list:
+        pool = gecko_pool(network, mint)
+        return gecko_hourly(network, pool, hours)
+
+    return [(int(t), float(p)) for t, p in _cache(cache_key, fetch, ttl=1800.0)]
 
 
 def analyze(mint: str, underlying: str, network: str = "solana",
