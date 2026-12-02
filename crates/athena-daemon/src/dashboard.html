@@ -707,9 +707,12 @@ function initChart() {
   if (chart || !window.LightweightCharts) return;
   chart = LightweightCharts.createChart(document.getElementById('chart'), {
     layout: { background: { color: '#141413' }, textColor: '#b0aea5', attributionLogo: false },
-    grid: { vertLines: { color: '#30302e' }, horzLines: { color: '#30302e' } },
-    rightPriceScale: { borderColor: '#30302e' },
-    timeScale: { borderColor: '#30302e', timeVisible: true, secondsVisible: false },
+    // NO scale-separator lines and NO grid: #chartBox owns the single
+    // clean border — grid lines landing adjacent to it (same tone)
+    // were the "double lines" the owner saw; LWC can't inset the grid.
+    grid: { vertLines: { color: 'transparent' }, horzLines: { color: 'transparent' } },
+    rightPriceScale: { borderColor: 'transparent' },
+    timeScale: { borderColor: 'transparent', timeVisible: true, secondsVisible: false },
     crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
     autoSize: true,
   });
@@ -801,7 +804,7 @@ async function bootTools(pair) {
       kc = klinecharts.init('toolsBox');
       try {
         kc.setStyles({
-          grid: { horizontal: { color: '#30302e' }, vertical: { color: '#30302e' } },
+          grid: { horizontal: { color: 'transparent' }, vertical: { color: 'transparent' } },
           candle: { bar: {
             upColor: '#3fb96f', downColor: '#e5484d', noChangeColor: '#87867f',
             upBorderColor: '#3fb96f', downBorderColor: '#e5484d',
@@ -809,7 +812,7 @@ async function bootTools(pair) {
           } },
           xAxis: { tickText: { color: '#b0aea5' } },
           yAxis: { tickText: { color: '#b0aea5' } },
-          separator: { color: '#30302e' },
+          separator: { color: 'transparent' },   // #toolsBox owns the border
         });
       } catch (e) { console.error('kline styles', e); }
       // v10 DataLoader: the library PULLS from our /api/bars and we push
