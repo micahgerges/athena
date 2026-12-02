@@ -66,6 +66,88 @@ def verdict_from_z(z: float | None) -> str:
     return "at peg (normal)"
 
 
+def underlying_of(symbol: str) -> str:
+    """xStocks convention: underlying + x (NVDAx → NVDA). Non-x tickers
+    pass through untouched."""
+    s = str(symbol or "").strip()
+    if len(s) > 2 and s.endswith(("x", "X")):
+        return s[:-1]
+    return s
+
+
+def reliable(res: dict, max_band_pct: float = 5.0,
+             min_aligned: int = 40) -> bool:
+    """The reliability filter (scale-agnostic): a trustworthy tokenized
+    stock hugs its underlying — total drift BAND tight and enough
+    session-hours of evidence. Wide bands = depeg risk, not a deal."""
+    if res.get("aligned", 0) < min_aligned:
+        return False
+    band = float(res.get("dev_max_pct") or 0) - float(res.get("dev_min_pct") or 0)
+    return band <= max_band_pct
+
+
+def top_universe(rows: list[dict], n: int) -> list[str]:
+    """Pure: rank catalogue rows by lifetime activity (ticks) — the most
+    traded underlyings first (data-driven, not a hardcoded list)."""
+    def ticks(r: dict) -> float:
+        try:
+            return float(r.get("ticks") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    out = []
+    for r in sorted(rows, key=ticks, reverse=True):
+        sym = str(r.get("symbol") or "").strip()
+        if sym and sym not in out:
+            out.append(sym)
+        if len(out) >= n:
+            break
+    return out
+
+
+# curated fallback when the LSE catalogue is unreachable (large caps +
+# index ETFs — the scan still works, just less adaptive)
+FALLBACK_UNDERLYINGS = [
+    "AAPL", "NVDA", "MSFT", "TSLA", "AMZN", "GOOGL", "META", "AVGO",
+    "AMD", "SPY", "QQQ", "COIN", "MSTR", "PLTR", "CRCL",
+]
+
+
+def _fetch_universe(limit: int) -> list[str]:
+    from . import lse
+
+    rows = lse._client().catalog("stocks")
+    rows = rows if isinstance(rows, list) else []
+    top = top_universe(rows, limit)
+    # ETFs live in another catalogue on some plans — merge if reachable
+    try:
+        etfs = lse._client().catalog("etfs")
+        top = top_universe(
+            [{"symbol": r.get("symbol"), "ticks": r.get("ticks")}
+             for r in (etfs if isinstance(etfs, list) else [])], 5) + top
+    except Exception:  # noqa: BLE001 — optional
+        pass
+    seen: list[str] = []
+    for s in top:
+        if s not in seen:
+            seen.append(s)
+    return seen[:limit]
+
+
+def _ds_best_pair(query: str) -> dict | None:
+    """DexScreener search → deepest pool for the query (keyless)."""
+    import requests
+
+    r = requests.get(f"https://api.dexscreener.com/latest/dex/search?q={query}",
+                     headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
+    r.raise_for_status()
+    pairs = (r.json() or {}).get("pairs") or []
+    if not pairs:
+        return None
+    return max(pairs, key=lambda p: float(
+        (p.get("liquidity") or {}).get("usd") or 0))
+
+
 def _cache(name: str, builder, ttl: float = 86400.0):
     from . import lse as lse_mod
     return lse_mod._cached(name, builder, ttl=ttl)
@@ -83,7 +165,7 @@ def _gecko_get(url: str, retries: int = 1):
     for attempt in range(retries + 1):
         r = requests.get(url, headers=hdr, timeout=25)
         if r.status_code == 429 and attempt < retries:
-            _time.sleep(20)          # their bucket refills fast
+            _time.sleep(35)          # shared bucket (scout uses it too)
             continue
         r.raise_for_status()
         return r.json()
@@ -92,16 +174,20 @@ def _gecko_get(url: str, retries: int = 1):
 
 def gecko_pool(network: str, mint: str) -> str:
     """Deepest Gecko pool for a mint (per-token endpoint — their SEARCH
-    index misses xStocks; this endpoint has them: NVDAx/SPYx =20 pools)."""
-    d = _gecko_get(f"{GECKO}/networks/{network}/tokens/{mint}/pools")
-    pools = d.get("data") or []
-    if not pools:
-        raise RuntimeError(
-            f"no Gecko pools for {mint[:14]}… — token not covered (feed gap)")
-    best = max(pools, key=lambda p: float(
-        (p.get("attributes") or {}).get("reserve_in_usd") or 0))
-    pid = str(best.get("id") or "")
-    return pid.split("_", 1)[1] if "_" in pid else pid
+    index misses xStocks; this endpoint has them: NVDAx/SPYx =20 pools).
+    Pool ids are stable → cached24h (halves the Gecko call budget)."""
+    def fetch() -> str:
+        d = _gecko_get(f"{GECKO}/networks/{network}/tokens/{mint}/pools")
+        pools = d.get("data") or []
+        if not pools:
+            raise RuntimeError(
+                f"no Gecko pools for {mint[:14]}… — token not covered (feed gap)")
+        best = max(pools, key=lambda p: float(
+            (p.get("attributes") or {}).get("reserve_in_usd") or 0))
+        pid = str(best.get("id") or "")
+        return pid.split("_", 1)[1] if "_" in pid else pid
+
+    return _cache(f"rwa-pool-{network}-{mint[:24]}", fetch, ttl=86400.0)
 
 
 def gecko_hourly(network: str, pool: str, hours: int) -> list[tuple[int, float]]:
@@ -205,4 +291,94 @@ def run(mint: str, underlying: str, network: str = "solana",
         hours: int = 168) -> int:
     print(json.dumps(analyze(mint, underlying, network, hours),
                      indent=2, default=str))
+    return 0
+
+
+def scan(limit: int = 40, min_liq: float = 50_000.0, k: int = 8,
+         hours: int = 168) -> int:
+    """INTELLIGENT DISCOVERY — whatever tokenized stocks exist, found
+    (not hardcoded): LSE top-traded underlyings → DexScreener
+    "{sym}x" discovery → peg reliability filter → ranked watchlist
+    (saved to data/rwa_watch.json — the M5 lane trades from THIS)."""
+    import time as _time
+
+    # 1) universe of underlyings (data-driven; curated fallback)
+    try:
+        universe = _cache("rwa_universe", lambda: _fetch_universe(limit))
+    except Exception as e:  # noqa: BLE001
+        print(f"rwa scan: catalogue unavailable ({str(e)[:80]}) — curated fallback")
+        universe = FALLBACK_UNDERLYINGS[:limit]
+    print(f"universe: {len(universe)} underlyings (top by lifetime activity)")
+
+    # 2) discover: DexScreener per underlying (proven suffix-x convention)
+    found: dict = {}
+    noise = 0
+    for sym in universe:
+        expect = f"{sym}x".upper()
+        try:
+            best = _ds_best_pair(expect)
+        except Exception:  # noqa: BLE001 — one search failing ≠ scan fails
+            continue
+        if not best:
+            continue
+        tok = best.get("baseToken") or {}
+        if str(tok.get("symbol") or "").upper() != expect:
+            noise += 1          # wrong token surfaced → reliability gate
+            continue
+        liq = float((best.get("liquidity") or {}).get("usd") or 0)
+        if liq < min_liq or not tok.get("address"):
+            continue
+        found[tok["address"]] = {
+            "mint": tok["address"], "underlying": sym,
+            "symbol": tok.get("symbol"),
+            "chain": best.get("chainId") or "solana",
+            "dex": best.get("dexId"), "liq": liq,
+        }
+        _time.sleep(0.35)
+    print(f"discovered: {len(found)} tokenized candidates "
+          f">= ${min_liq:,.0f} liquidity ({noise} rejected as noise)")
+
+    if not found:
+        print("nothing discovered — issuer coverage or query issue")
+        return 0
+
+    # 3) analyze the DEEPEST candidates (throttled — Gecko 30 req/min)
+    ranked = sorted(found.values(), key=lambda r: -r["liq"])[:k]
+    reports = []
+    for r in ranked:
+        try:
+            res = analyze(r["mint"], r["underlying"],
+                          network=r["chain"], hours=hours)
+            res["liquidity_usd"] = r["liq"]
+            res["dex"] = r["dex"]
+            res["reliable"] = reliable(res)
+            reports.append(res)
+            band = ((res.get("dev_max_pct") or 0)
+                    - (res.get("dev_min_pct") or 0))
+            if (res.get("aligned") or 0) < 40:
+                mark = "insufficient-evidence"   # same rule as reliable()
+            elif not res["reliable"]:
+                mark = "wide-peg"                # depeg risk — avoid
+            else:
+                mark = "RELIABLE"
+            print(f"  {r['symbol']} vs {r['underlying']} "
+                  f"liq ${r['liq']:,.0f} · band {band:.2f}% · "
+                  f"z {res.get('z')} · {mark}")
+        except Exception as e:  # noqa: BLE001 — one bad token ≠ scan fails
+            print(f"  {r['symbol']}: {str(e)[:90]}")
+        _time.sleep(3.0)
+
+    # 4) save the watchlist (the M5 lane trades from THIS file)
+    out = pathlib.Path("/app/data/rwa_watch.json")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({
+        "ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+        "universe": len(universe),
+        "discovered": len(found),
+        "reports": reports,
+    }, default=str, indent=1))
+    rel = [r for r in reports if r.get("reliable")]
+    actionable = [r for r in rel if abs(r.get("z") or 0) >= 2.0]
+    print(f"scan -> {out} · reliable {len(rel)}/{len(reports)} · "
+          f"|z|>=2 actionable {len(actionable)}")
     return 0

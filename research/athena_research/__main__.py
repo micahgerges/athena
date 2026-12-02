@@ -901,6 +901,22 @@ def cmd_selftest(args) -> int:
     thin = rwa_mod.peg_norm([1.0], [1.0])
     check("rwa thin data refused",
           "n" in thin and "z" not in thin, str(thin))
+    check("rwa ticker → underlying (xStocks convention)",
+          rwa_mod.underlying_of("NVDAx") == "NVDA"
+          and rwa_mod.underlying_of("SPYx") == "SPY"
+          and rwa_mod.underlying_of("BRK.B") == "BRK.B"
+          and rwa_mod.underlying_of("MSFT") == "MSFT")
+    tight = {"aligned": 60, "dev_max_pct": 0.6, "dev_min_pct": -0.7}
+    wide = {"aligned": 60, "dev_max_pct": 9.0, "dev_min_pct": -7.0}
+    thinr = {"aligned": 10, "dev_max_pct": 0.5, "dev_min_pct": -0.5}
+    check("rwa reliability filter (band + evidence)",
+          rwa_mod.reliable(tight) and not rwa_mod.reliable(wide)
+          and not rwa_mod.reliable(thinr), str(tight))
+    check("rwa universe ranks by activity",
+          rwa_mod.top_universe([{"symbol": "LOW", "ticks": 5},
+                                {"symbol": "HI", "ticks": 900},
+                                {"symbol": "MID", "ticks": 100}], 2)
+          == ["HI", "MID"])
 
     if failures:
         print(f"selftest: {len(failures)} FAILED ({failures})")
@@ -1061,6 +1077,11 @@ def cmd_rwa(args) -> int:
     from . import rwa
 
     try:
+        if args.scan:
+            return rwa.scan(hours=args.hours)
+        if not (args.token and args.underlying):
+            print("rwa: need --token + --underlying, or --scan")
+            return 2
         return rwa.run(args.token, args.underlying, network=args.network,
                        hours=args.hours)
     except RuntimeError as e:      # feed gaps / rate limits → clean line
@@ -1156,8 +1177,10 @@ def main(argv=None) -> int:
                    help="run Laya (open System-1 decision model) on the newest real dossier")
 
     p = sub.add_parser("rwa", help="tokenized-stock vs underlying peg analysis (RWA lane)")
-    p.add_argument("--token", required=True, help="token mint address")
-    p.add_argument("--underlying", required=True, help="underlying symbol (e.g. AAPL)")
+    p.add_argument("--token", default=None, help="token mint address")
+    p.add_argument("--underlying", default=None, help="underlying symbol (e.g. AAPL)")
+    p.add_argument("--scan", action="store_true",
+                   help="INTELLIGENT DISCOVERY: find + vet tokenized stocks (saves data/rwa_watch.json)")
     p.add_argument("--network", default="solana")
     p.add_argument("--hours", type=int, default=168)
 
