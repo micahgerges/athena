@@ -14,12 +14,17 @@
     --dim: #b0aea5; --muted: #87867f;
     --hover: #30302e;
     --green: #3fb96f; --amber: #d9a441; --red: #e5484d; --blue: #5b9dff;
+    /* type mix: SERIF = the fancy professional voice (wordmark + view
+       titles), MONO = the techy terminal voice (all regular text) */
+    --font-serif: "Copernicus", ui-serif, Georgia, "Times New Roman", serif;
+    --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono",
+                 Menlo, Consolas, "Liberation Mono", monospace;
     --side-w: 188px;   /* draggable sidebar width (persisted) */
   }
   * { box-sizing: border-box; }
   body {
     margin: 0; background: var(--bg); color: var(--txt);
-    font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    font: 14px/1.45 var(--font-mono);   /* regular text = terminal */
     padding-left: var(--side-w);   /* left nav rail (Claude-style) */
   }
   body.dragging { user-select: none; cursor: col-resize; }
@@ -40,7 +45,7 @@
   .side-title {
     /* serif wordmark only (Copernicus when installed, Georgia fallback),
        cream like Claude's wordmark — no icon, no accent color */
-    font-family: "Copernicus", ui-serif, Georgia, "Times New Roman", serif;
+    font-family: var(--font-serif);
     font-size: 21px; letter-spacing: .3px; font-weight: 600;
     color: var(--txt); padding: 0 8px 16px;
   }
@@ -92,7 +97,8 @@
     background: var(--green); color: #141413; font-size: 12px; font-weight: 700;
     display: flex; align-items: center; justify-content: center;
   }
-  .acct-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .acct-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+               font-family: var(--font-serif); font-size: 13.5px; }
   .acct-name .dim { color: var(--dim); }
   .chev { margin-left: auto; color: var(--dim); font-size: 11px; flex: none; }
   .gh-link {
@@ -150,7 +156,10 @@
   .card .v { font-size: 22px; font-weight: 650; margin-top: 4px; font-variant-numeric: tabular-nums; }
   .card .s { color: var(--dim); font-size: 11px; margin-top: 2px; }
   .neg { color: var(--red); } .pos { color: var(--green); }
-  h2 { font-size: 13.5px; font-weight: 600; color: var(--dim); margin: 22px 0 8px; }
+  /* view titles = the serif voice (fancy/professional) against the
+     mono body (techy/terminal) — the intentional type mix */
+  h2 { font-family: var(--font-serif); font-size: 15.5px; font-weight: 600;
+       color: var(--dim); margin: 22px 0 8px; }
   .limits { display: flex; flex-wrap: wrap; gap: 8px; }
   .chip { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; color: var(--txt); }
   .chip b { color: var(--txt); font-weight: 650; }
@@ -158,6 +167,7 @@
   button {
     background: #30302e; color: var(--txt); border: 1px solid var(--line);
     border-radius: 8px; padding: 9px 16px; font-size: 13px; font-weight: 600; cursor: pointer;
+    font-family: inherit;   /* mono, like all regular text */
   }
   button:hover { border-color: var(--blue); }
   button.danger { background: rgba(229,72,77,.12); border-color: rgba(229,72,77,.45); color: #eba39b; }
@@ -190,7 +200,7 @@
               border: 1px solid rgba(229,72,77,.35); }
   #chatIn { flex: 1; background: #1f1e1d; border: 1px solid var(--line);
             border-radius: 8px; color: var(--txt); padding: 9px 12px;
-            font-size: 13px; min-width: 200px; }
+            font-size: 13px; min-width: 200px; font-family: inherit; }
   #chatIn:focus { outline: none; border-color: var(--blue); }
   .foot { color: var(--dim); font-size: 11px; margin-top: 24px; }
   .locknote { color: var(--amber); font-size: 12px; }
