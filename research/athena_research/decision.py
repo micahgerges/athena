@@ -42,9 +42,36 @@ LGBM_PARAMS = dict(
     random_state=7, verbose=-1,
 )
 
+# publication lag (days) — survey data must not leak the future: CPI for
+# month M is published ≈M+40d. Market/published-in-advance series need
+# NO lag: US10Y is a traded yield (known same day), the policy rate is
+# announced (known same day), calendar events are published weeks ahead.
+LAG_DAYS = {"US.core_inflation_rate": 40}
 
-def features(close: pd.Series, volume: pd.Series) -> pd.DataFrame:
-    """Ex-ante features: every window ENDS at i (no lookahead)."""
+
+def load_regime(data_dir) -> "pd.DataFrame | None":
+    """Daily regime features from `lse --regime` (parquet), sorted, with
+    publication lags applied. None when the file is absent (the base
+    variant then runs alone — never a crash)."""
+    path = data_dir / "market" / "lse_regime.parquet"
+    if not path.exists():
+        return None
+    try:
+        reg = pd.read_parquet(path)
+        if "date" not in reg.columns or reg.empty:
+            return None
+        reg = reg.sort_values("date").reset_index(drop=True)
+        return reg
+    except Exception:  # noqa: BLE001 — corrupt file → honest absence
+        return None
+
+
+def features(close: pd.Series, volume: pd.Series,
+             regime: "pd.DataFrame | None" = None) -> pd.DataFrame:
+    """Ex-ante features: every window ENDS at i (no lookahead).
+    `regime` = daily LSE features (rates/CPI/yields/calendar) joined by
+    the bar's UTC date — with publication lags already applied, so a
+    survey value can never be newer than it really is."""
     x = pd.DataFrame(index=close.index)
     ret1 = close.pct_change()
     x["ret_1h"] = ret1
@@ -63,6 +90,19 @@ def features(close: pd.Series, volume: pd.Series) -> pd.DataFrame:
         x["hour_cos"] = np.cos(2 * np.pi * hr / 24.0)
     vma = volume.rolling(48).mean()
     x["vol_ratio"] = volume.replace(0.0, np.nan) / vma
+    if regime is not None and len(regime):
+        # publication lag applied HERE — at the single point where data
+        # enters the model — so no caller can accidentally skip it
+        reg = regime.copy().sort_values("date").reset_index(drop=True)
+        for col, lag in LAG_DAYS.items():
+            if col in reg.columns and lag > 0:
+                reg[col] = reg[col].shift(lag)   # daily rows → shift = days
+        day = close.index.strftime("%Y-%m-%d")
+        reg = reg.set_index(reg["date"].astype(str))
+        joined = reg.reindex(day)              # bar date → that day's row
+        for col in reg.columns:
+            if col != "date":
+                x[f"r_{col}"] = joined[col].to_numpy()
     return x
 
 
@@ -100,9 +140,10 @@ def _auc(p: np.ndarray, y: np.ndarray) -> float:
                  / (len(pos) * len(neg)))
 
 
-def train_pair(pair: str, df: pd.DataFrame, tau: float = TAU) -> dict:
+def train_pair(pair: str, df: pd.DataFrame, tau: float = TAU,
+               regime: "pd.DataFrame | None" = None) -> dict:
     close, volume = df["close"], df["volume"]
-    x = features(close, volume)
+    x = features(close, volume, regime)
     y, fwd = labels(close)
     valid = (y >= 0) & x.notna().all(axis=1)
     x, y, fwd = x[valid], y[valid], fwd[valid]
@@ -185,40 +226,86 @@ def predict(pair: str, state: dict, out_dir: pathlib.Path | None = None) -> floa
 
 
 def run(pairs: list[str] | None = None) -> int:
+    """Honest A/B: base features vs +regime, SAME rows (fair window =
+    regime coverage after the publication lag), each variant its own
+    registered ledger trial. A null result is a result."""
     from . import data, ledger
 
     pairs = pairs or ["BTC/USDT", "ETH/USDT"]
     out_dir = pathlib.Path("/app/data/decision")
     conn = ledger.connect(ledger.data_dir() / "ledger.db")
+    regime = load_regime(ledger.data_dir())
+    if regime is None:
+        print("note: lse_regime.parquet absent — run `lse --regime`; "
+              "training base only")
     for pair in pairs:
         try:
             df = data.load(ledger.data_dir(), pair, 60)
         except FileNotFoundError as e:
             print(f"skip {pair}: {e}")
             continue
-        rep = train_pair(pair, df)
-        mpath, cpath = save_model(pair, rep.pop("model"), rep.pop("iso"), out_dir)
-        print(f"\n=== decision model · {pair} · h={HORIZON} cost={COST:.4f} ===")
-        print(f"n={rep['n']} (test {rep['n_test']}) · "
-              f"Brier {rep['brier_raw']} → cal {rep['brier_cal']} · "
-              f"ECE {rep['ece_raw']} → cal {rep['ece_cal']} · AUC {rep['auc']}")
-        print(f"τ={rep['tau']}: enters {rep['enter_rate']:.0%} of bars · "
-              f"mean net {rep['mean_net_entered']}% · hit {rep['hit_entered']}% "
-              f"| always-enter baseline {rep['mean_net_all']}%")
-        print("reliability (bin → p̂ vs empirical):")
-        for a, b, n, ph, emp in rep["reliability"]:
-            print(f"  [{a:.2f},{b:.2f}) n={n:<5} p̂={ph} obs={emp}")
-        print(f"saved → {mpath} + .iso")
-        ledger.add(
-            "decision_model",
-            {"pair": pair, "horizon": HORIZON, "cost": COST, "tau": TAU,
-             "split": list(SPLIT), "params": LGBM_PARAMS},
-            (str(df.index[0]), str(df.index[-1])),
-            n=rep["n"],
-            metrics={k: rep[k] for k in
-                     ("brier_raw", "brier_cal", "ece_raw", "ece_cal", "auc",
-                      "enter_rate", "mean_net_entered", "mean_net_all")},
-            status="ok", conn=conn,
-        )
+
+        variants: list[tuple[str, object]] = [("base", None)]
+        if regime is not None:
+            # FAIR A/B: restrict both variants to the same rows (the
+            # regime-coverage window after the max publication lag)
+            lag = max(LAG_DAYS.values(), default=0)
+            start = pd.Timestamp(str(regime["date"].min())) + pd.Timedelta(days=lag)
+            start = start.tz_localize("UTC")
+            df = df[df.index >= start]
+            variants.append(("regime", regime))
+        if len(df) < 1000:
+            print(f"{pair}: only {len(df)} rows in the fair window — skip")
+            continue
+
+        print(f"\n=== decision model · {pair} · h={HORIZON} cost={COST:.4f}"
+              f" · fair window {df.index[0].date()} → {df.index[-1].date()} ===")
+        results = {}
+        for name, reg in variants:
+            rep = train_pair(pair, df, regime=reg)
+            results[name] = rep
+            if name == "base":
+                mpath, cpath = save_model(pair, rep.pop("model"),
+                                          rep.pop("iso"), out_dir)
+                print(f"  saved base model → {mpath}")
+            else:
+                rep.pop("model", None)
+                rep.pop("iso", None)
+            print(f"  [{name:5s}] Brier {rep['brier_raw']} → cal {rep['brier_cal']}"
+                  f" · ECE {rep['ece_raw']} → cal {rep['ece_cal']}"
+                  f" · AUC {rep['auc']} · τ enters {rep['enter_rate']:.0%}"
+                  f" · mean entered {rep['mean_net_entered']}%"
+                  f" · always-enter {rep['mean_net_all']}%")
+        if "regime" in results:
+            b, g = results["base"], results["regime"]
+            d_auc = g["auc"] - b["auc"]
+            d_brier = g["brier_cal"] - b["brier_cal"]
+            if d_auc > 0.01 and d_brier <= 0.001:
+                verdict = "regime WINS (ranks better, calibrates as well)"
+            elif d_auc > 0.01:
+                verdict = ("regime ranks better (AUC) but calibrates WORSE "
+                           "(Brier/ECE) — MIXED: calibration work needed "
+                           "before its probabilities can be trusted")
+            elif d_auc > 0:
+                verdict = "marginal AUC gain with mixed calibration — inconclusive"
+            else:
+                verdict = "regime does NOT help (honest null)"
+            print(f"  head-to-head: AUC Δ {d_auc:+.4f} · "
+                  f"Brier Δ {d_brier:+.4f} → {verdict}")
+        for name, rep in results.items():
+            ledger.add(
+                "decision_model",
+                {"pair": pair, "variant": name, "horizon": HORIZON,
+                 "cost": COST, "tau": TAU, "split": list(SPLIT),
+                 "params": LGBM_PARAMS,
+                 "regime_lags": LAG_DAYS if name == "regime" else None},
+                (str(df.index[0]), str(df.index[-1])),
+                n=rep["n"],
+                metrics={k: rep[k] for k in
+                         ("brier_raw", "brier_cal", "ece_raw", "ece_cal",
+                          "auc", "enter_rate", "mean_net_entered",
+                          "mean_net_all")},
+                status="ok", conn=conn,
+            )
     conn.close()
     return 0

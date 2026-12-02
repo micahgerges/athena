@@ -572,6 +572,28 @@ def cmd_selftest(args) -> int:
     check("decision label: cleared cost → 1", int(y_j.iloc[10]) == 1,
           str(y_j.iloc[10]))
 
+    # regime features: same-day join + publication lag (no lookahead)
+    reg = pd.DataFrame({"date": ["2024-01-01", "2024-01-02"],
+                        "US10Y": [4.0, 4.1],
+                        "US.core_inflation_rate": [3.0, 3.1],
+                        "days_to_event": [5, 4], "event_today": [0, 0]})
+    idx2 = pd.date_range("2024-01-01 00:00", periods=48, freq="h", tz="UTC")
+    c2 = pd.Series(100.0, index=idx2)
+    v2 = pd.Series(1000.0, index=idx2)
+    fr = dm.features(c2, v2, regime=reg)
+    check("decision regime same-day join",
+          fr.loc["2024-01-01 05:00", "r_US10Y"] == 4.0
+          and fr.loc["2024-01-02 05:00", "r_US10Y"] == 4.1
+          and fr.loc["2024-01-01 05:00", "r_days_to_event"] == 5,
+          str(fr.loc[["2024-01-01 05:00", "2024-01-02 05:00"],
+                     ["r_US10Y", "r_days_to_event"]]))
+    check("decision cpi publication lag blocks leak",
+          fr["r_US.core_inflation_rate"].isna().all(),
+          "lagged survey data must not appear before it is published")
+    fb = dm.features(c2, v2)
+    check("decision features backward compatible",
+          "r_US10Y" not in fb.columns, str(list(fb.columns)[-3:]))
+
     # train + isotonic-calibrate offline (seconds, no network)
     df_syn = pd.DataFrame({"close": closes_syn, "volume": vols_syn})
     rep = dm.train_pair("SYN/USDT", df_syn)
@@ -940,7 +962,9 @@ def cmd_lse(args) -> int:
 
     try:
         if args.regime:
-            return lse.regime(since=args.since)
+            # regime features want DEPTH (the shared --since default is
+            # tuned for equity pulls; two years is the honest lookback)
+            return lse.regime(since="2024-01-01")
         if args.crosscheck:
             return lse.crosscheck(args.crosscheck)
         if args.equity:
