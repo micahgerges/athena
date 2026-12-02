@@ -109,16 +109,88 @@ EXIT_QUESTIONS: dict = {
     },
 }
 
+# world-knowledge flags that beat every model answer (code-owned fence)
+HARD_FLAGS = {"impersonation", "known-scam", "rug", "wash-network",
+              "malicious-contract", "honeypot"}
 
-def assess_shadow(dossier: dict, min_conf: float = 0.55, agent=None) -> dict:
-    """Laya's parallel vote on an entry — SHADOW: journaled, never acts.
-    Returns the same shape as the mimo assessor plus engine/latency, or
-    an error record (a dead engine must never break the hunt)."""
+WORLD_SYSTEM = (
+    "You are the world-knowledge reader for a memecoin/tokenized-asset "
+    "trading system. Given a dossier of FACTS, return ONLY a JSON object "
+    'with typed fields: {"crowd": "chasing|early|steady|dead", '
+    '"narrative": "strong|weak|none", "archetype_flags": ["..."], '
+    '"novelty": "routine|unusual|first-of-kind", "one_line": "<=30 words: '
+    'what this token IS and what the crowd is doing, from general '
+    'knowledge"}. archetype_flags = what you know from general knowledge '
+    '(e.g. "impersonation", "cult-community", "fresh-launch", '
+    '"known-scam", "wash-network"). NO advice, NO verdict — you read the '
+    "world; code decides. If you do not recognize it, say so via novelty."
+)
+
+
+def world_read(dossier: dict, completion=None) -> dict | None:
+    """mimo's world-knowledge read (System 2) as TYPED context that feeds
+    Laya's state — the owner's requirement: keep general-knowledge
+    reasoning, ESPECIALLY for memecoins and tokenized stocks (novel assets
+    a narrow fine-tune cannot know). Fail-safe: a dead LLM means no
+    context, never a broken decision."""
     try:
-        res = ask(render_state(dossier), agent=agent)
+        if completion is None:
+            from . import reflect
+            completion = reflect.chat_completion
+        raw = completion(WORLD_SYSTEM,
+                         json.dumps(render_state(dossier), default=str),
+                         0.2)
+        from .agent import extract_json
+        obj = extract_json(raw)
+        crowd = str(obj.get("crowd", "steady")).lower()
+        narrative = str(obj.get("narrative", "none")).lower()
+        novelty = str(obj.get("novelty", "routine")).lower()
+        flags_raw = obj.get("archetype_flags")
+        flags = ([str(f).lower() for f in flags_raw][:8]
+                 if isinstance(flags_raw, list) else [])
+        one_line = str(obj.get("one_line", ""))[:300]
+        if crowd not in ("chasing", "early", "steady", "dead"):
+            crowd = "steady"
+        if narrative not in ("strong", "weak", "none"):
+            narrative = "none"
+        if novelty not in ("routine", "unusual", "first-of-kind"):
+            novelty = "routine"
+        return {"crowd": crowd, "narrative": narrative,
+                "novelty": novelty, "archetype_flags": flags,
+                "one_line": one_line}
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def assess_shadow(dossier: dict, min_conf: float = 0.55, agent=None,
+                  world_completion=None) -> dict:
+    """Laya's parallel vote — WITH mimo's world-knowledge read folded
+    into the state (the hybrid the owner wants: System-2 knowledge feeds
+    System-1 judgment; code keeps the fences). SHADOW: journaled, never
+    acts; an error record if anything fails (never breaks the hunt)."""
+    try:
+        world = world_read(dossier, completion=world_completion)
+        state = render_state(dossier)
+        if world:
+            state = {**state, "world_read": world}
+        res = ask(state, agent=agent)
         v = verdict_from(res["answers"], min_conf=min_conf)
         v["engine"] = "laya-onnx"
         v["ms"] = res["ms"]
+        if world:
+            v["world"] = world
+            # fence: hard world-knowledge flags beat every model answer
+            hard = [f for f in world["archetype_flags"] if f in HARD_FLAGS]
+            if hard:
+                v["verdict"] = "reject"
+                v["size_mult"] = 0.0
+                v["reasons"].insert(0, f"world: hard flag {','.join(hard)}")
+            # fence: a chasing crowd caps take at watch (late entry)
+            elif world["crowd"] == "chasing" and v["verdict"] == "take":
+                v["verdict"] = "watch"
+                v["size_mult"] = 0.0
+                v["reasons"].insert(0,
+                                    "world: crowd is chasing — capped at watch")
         return v
     except Exception as e:  # noqa: BLE001
         return {"engine": "laya-onnx", "error": str(e)[:200]}

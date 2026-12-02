@@ -709,6 +709,37 @@ def cmd_selftest(args) -> int:
           "2/2" not in line and "agreement" in line and "EXIT 3" in line,
           line)
 
+    # 26) world-knowledge read (System 2 → System 1 state) + hybrid fences
+    w = dl.world_read({"symbol": "X", "safety": {}}, completion=lambda s, u, t: (
+        '{"crowd": "chasing", "narrative": "strong", '
+        '"archetype_flags": ["cult-community", "fresh-launch"], '
+        '"novelty": "unusual", "one_line": "a community coin with a loud crowd"}'))
+    check("world read parses typed fields",
+          w and w["crowd"] == "chasing" and w["novelty"] == "unusual"
+          and len(w["archetype_flags"]) == 2, str(w))
+    w2 = dl.world_read({"symbol": "X"}, completion=lambda s, u, t:
+                       '{"crowd":"BANANA","narrative":7,"archetype_flags":"x"}')
+    check("world read clamps bad enums",
+          w2 and w2["crowd"] == "steady" and w2["narrative"] == "none"
+          and w2["archetype_flags"] == [], str(w2))
+    check("world read fails safe on garbage",
+          dl.world_read({"symbol": "X"},
+                        completion=lambda s, u, t: "not json at all") is None)
+    hard = dl.assess_shadow(
+        {"symbol": "X", "safety": {}}, agent=fake_agent,
+        world_completion=lambda s, u, t:
+        '{"crowd":"early","narrative":"strong","archetype_flags":["known-scam"],"novelty":"routine","one_line":"x"}')
+    check("world hard flag vetoes Laya's take",
+          hard.get("verdict") == "reject" and hard.get("size_mult") == 0.0
+          and "hard flag" in (hard.get("reasons") or ["nope"])[0], str(hard))
+    chase = dl.assess_shadow(
+        {"symbol": "X", "safety": {}}, agent=fake_agent,
+        world_completion=lambda s, u, t:
+        '{"crowd":"chasing","narrative":"weak","archetype_flags":[],"novelty":"routine","one_line":"x"}')
+    check("chasing crowd caps take at watch",
+          chase.get("verdict") == "watch" and chase.get("size_mult") == 0.0
+          and chase.get("world", {}).get("crowd") == "chasing", str(chase))
+
     if failures:
         print(f"selftest: {len(failures)} FAILED ({failures})")
         return 1
