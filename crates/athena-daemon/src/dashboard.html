@@ -88,6 +88,15 @@
     font-size: 14px; padding: 0 5px; font-family: inherit; line-height: 1;
   }
   .rail-btn:hover { color: var(--txt); }
+  /* status dot by the wordmark: green = armed · red = stopped (kill) ·
+     amber = anything in between (paused / offline) */
+  .sdot {
+    display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+    background: var(--muted); margin-left: 8px; vertical-align: middle;
+  }
+  .sdot.armed { background: var(--green); }
+  .sdot.stopped { background: var(--red); }
+  .sdot.mid { background: var(--amber); }
   /* Claude's selection style: a subtle rounded surface — text stays cream,
      no accent color, no left bar */
   .nav-item {
@@ -104,10 +113,19 @@
     padding: 7px 10px; margin: 3px 4px; border-radius: 8px;
   }
   .side-sec:hover { color: var(--txt); background: var(--hover); }
-  .side-sec .chev { font-size: 10px; color: var(--muted); margin-left: 3px;
-                    display: inline-block; line-height: 1;
-                    transition: transform .15s; transform-origin: 50% 50%; }
-  .side-sec.collapsed .chev { transform: rotate(-90deg); }
+  /* CSS-drawn caret: the ⌄ glyph sits low in its em box, so rotating
+     the box orbits the glyph (owner saw it twice). Here the box IS
+     the caret — it spins in place. down =45°, collapsed = right */
+  .side-sec .chev {
+    display: inline-block; width: 6px; height: 6px; margin-left: 6px;
+    border-right: 1.5px solid var(--muted);
+    border-bottom: 1.5px solid var(--muted);
+    vertical-align: middle;
+    transform: rotate(45deg);
+    transition: transform .15s;
+    transform-origin: 50% 50%;
+  }
+  .side-sec.collapsed .chev { transform: rotate(-45deg); }
   .side-sec button {
     background: none; border: 1px solid var(--line); color: var(--dim);
     border-radius: 6px; font-size: 12px; line-height: 1; padding: 2px 7px;
@@ -421,7 +439,7 @@
 <body>
 <nav id="sidebar">
   <div class="side-drag" id="sideDrag" title="drag to resize"></div>
-  <div class="side-title">Athena
+  <div class="side-title"><span>Athena<span class="sdot" id="statusDot" title="…"></span></span>
     <button class="rail-btn" id="sideHide" title="Hide sidebar">«</button>
   </div>
   <a class="nav-item" data-view="trading">Trading</a>
@@ -430,7 +448,7 @@
   <a class="nav-item" data-view="intel">Intel</a>
   <a class="nav-item" data-view="activity">Activity</a>
   <div class="side-sec" id="chatsHdr" title="Collapse / expand sessions">
-    <span>Chats<span class="chev">⌄</span></span>
+    <span>Chats<span class="chev" aria-hidden="true"></span></span>
     <button onclick="event.stopPropagation();newChat();showView('chat')" title="New chat">＋</button>
   </div>
   <div id="sideChats"><div class="chat-item" style="pointer-events:none;opacity:.6">loading…</div></div>
@@ -588,7 +606,6 @@
         <div class="pane" id="pane-general">
           <h3>Controls</h3>
           <div class="ctl-row">
-            <span class="pill armed" id="pill">…</span>
             <button class="hbtn warn" id="btnPause" onclick="act('pause')">Pause</button>
             <button class="hbtn danger" id="btnKill" onclick="act('kill')">KILL</button>
           </div>
@@ -1216,10 +1233,11 @@ async function loadRoster() {
 }
 
 function renderStatus(s) {
-  const pill = document.getElementById('pill');
-  if (s.kill) { pill.className = 'pill killed'; pill.textContent = 'KILL TRIPPED'; }
-  else if (s.paused) { pill.className = 'pill paused'; pill.textContent = 'PAUSED'; }
-  else { pill.className = 'pill armed'; pill.textContent = 'ARMED'; }
+  // status dot next to the wordmark (replaces the ARMED pill)
+  const dot = document.getElementById('statusDot');
+  if (s.kill) { dot.className = 'sdot stopped'; dot.title = 'KILL TRIPPED'; }
+  else if (s.paused) { dot.className = 'sdot mid'; dot.title = 'PAUSED'; }
+  else { dot.className = 'sdot armed'; dot.title = 'ARMED'; }
   // one Pause/Resume + one KILL/Re-arm — label, style and action follow state
   const bp = document.getElementById('btnPause');
   bp.textContent = s.paused ? 'Resume' : 'Pause';
@@ -1560,9 +1578,9 @@ async function refresh() {
     renderStatus(s); renderFeed(ev);
     loadRoster(); loadPaper(); loadCopy(); loadHunter(); // own try/catch inside — never fails the refresh
   } catch (e) {
-    document.getElementById('pill').className = 'pill killed';
-    document.getElementById('pill').textContent = 'OFFLINE';
-    document.getElementById('settingsModal').classList.add('open'); // pill lives here now
+    const dot = document.getElementById('statusDot');
+    dot.className = 'sdot mid'; dot.title = 'OFFLINE';
+    document.getElementById('settingsModal').classList.add('open'); // status lives here
     if (!offlineNoted) { offlineNoted = true; setSideHidden(false); } // make it VISIBLE once
     console.error(e);
   }
