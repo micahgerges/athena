@@ -13,7 +13,10 @@
     --bg: #141413; --card: #1f1e1d; --line: #30302e; --txt: #faf9f5;
     --dim: #b0aea5; --muted: #87867f;
     --hover: #30302e;
-    --hover-dark: #242322;   /* hover = DARKER than the selected pill */
+    --hover-dark: #242322;   /* hover state — DARKER than selected on
+                                dark themes; the light themes (THEMES
+                                map) invert: hover lighter, selected
+                                darker */
     --err: #eba39b;          /* soft red text (dark themes) */
     --warn: #e0977f;         /* soft amber text (dark themes) */
     --green: #3fb96f; --amber: #d9a441; --red: #e5484d; --blue: #5b9dff;
@@ -485,9 +488,10 @@ try {
     R0.style.setProperty('--card', '#faf9f5');
     R0.style.setProperty('--line', '#e3e1d7');
     R0.style.setProperty('--txt', '#141413');
-    R0.style.setProperty('--dim', '#5f5e57');
-    R0.style.setProperty('--hover', '#eeece2');
-    R0.style.setProperty('--hover-dark', '#dedcd1');
+    R0.style.setProperty('--dim', '#45443f');
+    R0.style.setProperty('--muted', '#6e6d66');
+    R0.style.setProperty('--hover', '#e9e7dc');
+    R0.style.setProperty('--hover-dark', '#f1f0e9');
     R0.style.setProperty('--green', '#15803d');
     R0.style.setProperty('--red', '#dc2626');
     R0.style.setProperty('--amber', '#b45309');
@@ -499,9 +503,10 @@ try {
     R0.style.setProperty('--card', '#ffffff');
     R0.style.setProperty('--line', '#e5e5e5');
     R0.style.setProperty('--txt', '#171717');
-    R0.style.setProperty('--dim', '#5e5e5e');
-    R0.style.setProperty('--hover', '#f2f2f2');
-    R0.style.setProperty('--hover-dark', '#e5e5e5');
+    R0.style.setProperty('--dim', '#444444');
+    R0.style.setProperty('--muted', '#6b6b6b');
+    R0.style.setProperty('--hover', '#e8e8e8');
+    R0.style.setProperty('--hover-dark', '#f4f4f4');
     R0.style.setProperty('--green', '#15803d');
     R0.style.setProperty('--red', '#dc2626');
     R0.style.setProperty('--amber', '#b45309');
@@ -1922,17 +1927,17 @@ const THEMES = {
     grid: '#1d1d1c', chartText: '#b0aea5',
     dimHigh: '#e8e6dc', mutedHigh: '#c6c4ba' },
   cream: { bg: '#faf9f5', card: '#faf9f5', line: '#e3e1d7', txt: '#141413',
-    dim: '#5f5e57', muted: '#87867f', hover: '#eeece2', 'hover-dark': '#dedcd1',
+    dim: '#45443f', muted: '#6e6d66', hover: '#e9e7dc', 'hover-dark': '#f1f0e9',
     green: '#15803d', red: '#dc2626', amber: '#b45309', blue: '#1f6feb',
     err: '#b3261e', warn: '#8a4b12',
-    grid: '#e6e4da', chartText: '#5f5e57',
-    dimHigh: '#3d3c37', mutedHigh: '#57564f' },
+    grid: '#e6e4da', chartText: '#45443f',
+    dimHigh: '#2e2d29', mutedHigh: '#45443f' },
   white: { bg: '#ffffff', card: '#ffffff', line: '#e5e5e5', txt: '#171717',
-    dim: '#5e5e5e', muted: '#8a8a8a', hover: '#f2f2f2', 'hover-dark': '#e5e5e5',
+    dim: '#444444', muted: '#6b6b6b', hover: '#e8e8e8', 'hover-dark': '#f4f4f4',
     green: '#15803d', red: '#dc2626', amber: '#b45309', blue: '#1f6feb',
     err: '#b3261e', warn: '#8a4b12',
-    grid: '#e8e8e8', chartText: '#5e5e5e',
-    dimHigh: '#3a3a3a', mutedHigh: '#555555' },
+    grid: '#e8e8e8', chartText: '#444444',
+    dimHigh: '#2b2b2b', mutedHigh: '#3f3f3f' },
 };
 const curTheme = () => THEMES[AP.theme] || THEMES.dark;
 function themeBg() { return curTheme().bg; }
@@ -1975,8 +1980,10 @@ function applyAppearance() {
     R.style.setProperty('--dim', t.dimHigh);
     R.style.setProperty('--muted', t.mutedHigh);
   } else {
-    R.style.removeProperty('--dim');
-    R.style.removeProperty('--muted');
+    // restore the THEME's values — removeProperty would fall back to the
+    // dark stylesheet default (#b0aea5 = "text too light" on cream)
+    R.style.setProperty('--dim', t.dim);
+    R.style.setProperty('--muted', t.muted);
   }
   R.classList.toggle('reduce-motion', AP.motion === 'reduced');
   const tb = document.getElementById('toolsBox');
