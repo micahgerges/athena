@@ -192,8 +192,6 @@
             border-radius: 8px; color: var(--txt); padding: 9px 12px;
             font-size: 13px; min-width: 200px; }
   #chatIn:focus { outline: none; border-color: var(--blue); }
-  #chatSel { background: #1f1e1d; border: 1px solid var(--line); color: var(--txt);
-             border-radius: 8px; padding: 7px 10px; font-size: 12px; max-width: 320px; }
   .foot { color: var(--dim); font-size: 11px; margin-top: 24px; }
   .locknote { color: var(--amber); font-size: 12px; }
   .chip.active { border-color: var(--line); color: var(--txt); background: var(--hover); }
@@ -224,7 +222,6 @@
   <a class="nav-item" data-view="chart">Chart</a>
   <a class="nav-item" data-view="trading">Trading</a>
   <a class="nav-item" data-view="models">Models</a>
-  <a class="nav-item" data-view="chat">Ask Athena</a>
   <a class="nav-item" data-view="intel">Intel</a>
   <a class="nav-item" data-view="activity">Activity</a>
   <div class="side-sec">Chats
@@ -324,10 +321,9 @@
   </section>
 
   <section class="view" id="view-chat">
-  <h2>Ask Athena <span class="tv" id="chatMeta">read-only · grounded in the journal · mimo</span></h2>
+  <h2>Chat <span class="tv" id="chatMeta">read-only · grounded in the journal · mimo</span></h2>
   <div class="chat" id="chatMsgs"><div class="cmsg sys">Connecting…</div></div>
   <div class="controls" style="margin-top:8px">
-    <select id="chatSel" onchange="if(this.value)loadChat(this.value)"></select>
     <button onclick="newChat()">New chat</button>
   </div>
   <div class="controls" style="margin-top:6px">
@@ -1032,10 +1028,6 @@ async function refreshSessions() {
     const ss = await api('/api/chat/sessions');
     sessionsCache = ss;
     renderSessionList(ss);
-    const sel = document.getElementById('chatSel');
-    sel.innerHTML = '<option value="">— new —</option>' + ss.map(s =>
-      `<option value="${s.id}">${(s.updated || '').slice(5, 16)} · ${(s.preview || s.id).replace(/</g, '&lt;')}</option>`).join('');
-    sel.value = chatSid;
   } catch (e) { console.error('sessions', e); }
 }
 async function loadChat(sid) {
@@ -1050,7 +1042,6 @@ async function loadChat(sid) {
 function newChat() {
   chatSid = '';
   localStorage.removeItem('athena_chat_sid');
-  document.getElementById('chatSel').value = '';
   renderSessionList(sessionsCache);   // active highlight follows
   renderMsgs([]);
   document.getElementById('chatIn').focus();
