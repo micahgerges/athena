@@ -89,16 +89,20 @@
     font-size: 14px; padding: 0 5px; font-family: inherit; line-height: 1;
   }
   .rail-btn:hover { color: var(--txt); }
-  /* status = the account avatar (Claude's circle-next-to-name spot):
-     green armed · red stopped (kill) · amber in between (paused/offline) */
-  .avatar.stopped { background: var(--red); }
-  .avatar.mid { background: var(--amber); }
+  /* status dot next to the wordmark: green armed · red stopped (kill) ·
+     amber anything in between (paused / offline) */
+  .sdot {
+    display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+    background: var(--muted); margin-left: 8px; vertical-align: middle;
+  }
+  .sdot.armed { background: var(--green); }
+  .sdot.stopped { background: var(--red); }
+  .sdot.mid { background: var(--amber); }
   /* Claude's selection style: a subtle rounded surface — text stays cream,
      no accent color, no left bar */
   .nav-item {
     display: block; padding: 7px 10px; margin: 3px 4px; border-radius: 8px;
     color: var(--dim); font-size: 13.5px; cursor: pointer; user-select: none;
-    align-self: flex-start;   /* pill clips to its content (Claude) */
   }
   .nav-item:hover { color: var(--txt); background: var(--hover-dark); }
   .nav-item.active { color: var(--txt); background: var(--hover); }
@@ -108,7 +112,6 @@
     display: flex; align-items: center; justify-content: space-between;
     color: var(--dim); font-size: 13.5px; cursor: pointer; user-select: none;
     padding: 7px 10px; margin: 3px 4px; border-radius: 8px;
-    align-self: flex-start;   /* pill clips to its content (Claude) */
   }
   .side-sec:hover { color: var(--txt); background: var(--hover-dark); }
   /* CSS-drawn caret: the ⌄ glyph sits low in its em box, so rotating
@@ -137,7 +140,7 @@
     display: block; padding: 6px 10px 6px 26px; margin: 3px 4px; border-radius: 8px;
     color: var(--dim); font-size: 12.5px; cursor: pointer; position: relative;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    user-select: none; width: fit-content; max-width: 100%;
+    user-select: none;
   }
   .chat-item::before {
     content: "○"; position: absolute; left: 10px; top: 50%;
@@ -164,7 +167,7 @@
     display: flex; align-items: center; justify-content: center;
   }
   .acct-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-               font-family: var(--font-serif); font-size: 12.5px; }
+               font-family: inherit; font-size: 12.5px; }
   .acct-name .dim { color: var(--dim); }
   .chev { margin-left: auto; color: var(--dim); font-size: 11px; flex: none; }
   .gh-link {
@@ -437,7 +440,7 @@
 <body>
 <nav id="sidebar">
   <div class="side-drag" id="sideDrag" title="drag to resize"></div>
-  <div class="side-title">Athena
+  <div class="side-title"><span>Athena<span class="sdot" id="statusDot" title="…"></span></span>
     <button class="rail-btn" id="sideHide" title="Hide sidebar">«</button>
   </div>
   <a class="nav-item" data-view="trading">Trading</a>
@@ -452,7 +455,7 @@
   <div id="sideChats"><div class="chat-item" style="pointer-events:none;opacity:.6">loading…</div></div>
   <div class="side-account">
     <button class="acct-btn" id="acctBtn" title="Settings">
-      <span class="avatar armed" id="acctDot" title="…">A</span>
+      <span class="avatar">A</span>
       <span class="acct-name">Athena <span class="dim">· paper</span></span>
       <span class="chev">⌄</span>
     </button>
@@ -1231,11 +1234,11 @@ async function loadRoster() {
 }
 
 function renderStatus(s) {
-  // status = the account avatar (moved down from the wordmark)
-  const av = document.getElementById('acctDot');
-  if (s.kill) { av.className = 'avatar stopped'; av.title = 'KILL TRIPPED'; }
-  else if (s.paused) { av.className = 'avatar mid'; av.title = 'PAUSED'; }
-  else { av.className = 'avatar armed'; av.title = 'ARMED'; }
+  // status dot next to the wordmark
+  const dot = document.getElementById('statusDot');
+  if (s.kill) { dot.className = 'sdot stopped'; dot.title = 'KILL TRIPPED'; }
+  else if (s.paused) { dot.className = 'sdot mid'; dot.title = 'PAUSED'; }
+  else { dot.className = 'sdot armed'; dot.title = 'ARMED'; }
   // one Pause/Resume + one KILL/Re-arm — label, style and action follow state
   const bp = document.getElementById('btnPause');
   bp.textContent = s.paused ? 'Resume' : 'Pause';
@@ -1576,8 +1579,8 @@ async function refresh() {
     renderStatus(s); renderFeed(ev);
     loadRoster(); loadPaper(); loadCopy(); loadHunter(); // own try/catch inside — never fails the refresh
   } catch (e) {
-    const av = document.getElementById('acctDot');
-    av.className = 'avatar mid'; av.title = 'OFFLINE';
+    const dot = document.getElementById('statusDot');
+    dot.className = 'sdot mid'; dot.title = 'OFFLINE';
     document.getElementById('settingsModal').classList.add('open'); // status lives here
     if (!offlineNoted) { offlineNoted = true; setSideHidden(false); } // make it VISIBLE once
     console.error(e);
@@ -1836,6 +1839,14 @@ function startApp() {
   window.__athenaBooted = true;
   document.getElementById('loginView').style.display = 'none';
   initChart();
+  // restore the saved engine (self/tools/tv) — this call used to live in
+  // buildPairButtons; without it a saved "pro tools" left #chart visible
+  // while loadBars silently skipped = the owner's EMPTY box
+  applyMode();
+  if (!candleSeries && chartMode === 'self') {
+    document.getElementById('chartNote').textContent =
+      'chart library failed to load — hard-refresh the page';
+  }
   refresh();
   refreshSessions();
   renderMsgs([]);
