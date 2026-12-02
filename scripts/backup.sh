@@ -33,7 +33,8 @@ done
 #    GNU tar exit 1 = "file changed" warning, still a valid snapshot; ≥2 = real.
 set +e
 tar czf "$OUT/data-rest.tar.gz" -C "$DATA_DIR" \
-    --exclude='*.db' --exclude='*.db-wal' --exclude='*.db-shm' .
+    --exclude='*.db' --exclude='*.db-wal' --exclude='*.db-shm' \
+    --exclude='hf' --exclude='*.onnx' --exclude='*.onnx.data' .
 TAR_RC=$?
 set -e
 [ "$TAR_RC" -le 1 ] || { echo "FATAL: tar failed (rc=$TAR_RC)" >&2; exit "$TAR_RC"; }
