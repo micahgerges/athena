@@ -207,6 +207,7 @@ hours — §9).
 | `decision_layer.py` | **Laya** (open System-1 model, ONNX local) + mimo world-read hybrid: typed questions → verdicts, code fences | shadow mode first; confidence floor; hard world flags veto |
 | `shadow.py` | shadow exit votes for every open position (journal-only) | same process as the hunt — one model load covers both shadows |
 | `lse.py` | LSE Data: regime features (macro + calendar), RWA equity candles → data plane, crypto crosschecks | free 50GB plan, TTL-cached, no redistribution (gitignored) |
+| `rwa.py` | tokenized-stock vs underlying peg analysis (deviation z-scores) | scale-agnostic (1:1 or1:100), session-aware inner join, analysis-only (M5 decides trading) |
 | `copy.py` | FomoTop scorecard (trust prior) + memecoin mirror replay | keyless; honors KILL/pause; demo-labeled runs never count as evidence |
 | `safety.py` | TokenSafety checklist (DexScreener + RugCheck + pump) | critical rule with no data = no trade (fails closed) |
 | `agent.py` | the Scout: trending → safety → mimo assess → `candidates.jsonl` | fences: only SAFE dossiers reach the LLM; it judges, the gate sizes |

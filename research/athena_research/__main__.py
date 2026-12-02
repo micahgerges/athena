@@ -880,6 +880,28 @@ def cmd_selftest(args) -> int:
               oc.format_exit_outcomes([])
               == "shadow exit outcomes: no priced votes yet")
 
+    # 30) RWA lane: scale-agnostic peg + z verdicts (pure math)
+    from . import rwa as rwa_mod
+
+    base = [100.0 + i * 0.1 for i in range(40)]
+    tok1 = list(base)
+    tok1[39] = base[39] * 1.06          # rich NOW (one outlier)
+    r1 = rwa_mod.peg_norm(tok1, base)
+    check("rwa peg normalization",
+          r1["n"] == 40 and abs(r1["peg_ratio"] - 1.0) < 0.02
+          and r1["dev_now_pct"] > 3.0, str(r1))
+    r2 = rwa_mod.peg_norm([u * 100 for u in base], base)
+    check("rwa peg scale-invariant (1:100 tokens)",
+          abs(r2["peg_ratio"] - 100.0) < 1.0, str(r2))
+    check("rwa z-score verdicts",
+          rwa_mod.verdict_from_z(2.5).startswith("token-rich")
+          and rwa_mod.verdict_from_z(-2.5).startswith("token-cheap")
+          and rwa_mod.verdict_from_z(0.1) == "at peg (normal)"
+          and rwa_mod.verdict_from_z(None) == "insufficient-data")
+    thin = rwa_mod.peg_norm([1.0], [1.0])
+    check("rwa thin data refused",
+          "n" in thin and "z" not in thin, str(thin))
+
     if failures:
         print(f"selftest: {len(failures)} FAILED ({failures})")
         return 1
@@ -1034,6 +1056,14 @@ def cmd_decide(args) -> int:
     return decision_layer.run_smoke()
 
 
+def cmd_rwa(args) -> int:
+    """Tokenized-stock vs underlying peg analysis (RWA lane)."""
+    from . import rwa
+
+    return rwa.run(args.token, args.underlying, network=args.network,
+                   hours=args.hours)
+
+
 def cmd_lse(args) -> int:
     """LSE Data: regime features, RWA equity data, crypto crosschecks."""
     from . import lse
@@ -1121,6 +1151,12 @@ def main(argv=None) -> int:
     sub.add_parser("decide",
                    help="run Laya (open System-1 decision model) on the newest real dossier")
 
+    p = sub.add_parser("rwa", help="tokenized-stock vs underlying peg analysis (RWA lane)")
+    p.add_argument("--token", required=True, help="token mint address")
+    p.add_argument("--underlying", required=True, help="underlying symbol (e.g. AAPL)")
+    p.add_argument("--network", default="solana")
+    p.add_argument("--hours", type=int, default=168)
+
     p = sub.add_parser("lse", help="LSE Data: regime features, RWA equity data, crosschecks")
     p.add_argument("--check", action="store_true", help="key + plan + sample candles")
     p.add_argument("--regime", action="store_true",
@@ -1150,7 +1186,7 @@ def main(argv=None) -> int:
            "analyze": cmd_analyze, "copy": cmd_copy,
            "scout": cmd_scout, "outcomes": cmd_outcomes,
            "decision": cmd_decision, "decide": cmd_decide,
-           "lse": cmd_lse}[args.cmd](args)
+           "lse": cmd_lse, "rwa": cmd_rwa}[args.cmd](args)
     return ret if isinstance(ret, int) else 0
 
 
