@@ -172,6 +172,8 @@
     gap: 10px; padding: 8px 9px; font-size: 13px; color: var(--txt);
   }
   .switch-row .dim { color: var(--dim); font-size: 11.5px; }
+  .notify-ctl { display: flex; align-items: center; gap: 10px; }
+  .notify-ctl .hbtn { padding: 5px 11px; font-size: 12px; }
   .dim { color: var(--dim); }   /* generic dim text (modal notes etc.) */
   .sw {
     position: relative; width: 34px; height: 18px; border-radius: 999px;
@@ -587,13 +589,8 @@
           <h3>Controls</h3>
           <div class="ctl-row">
             <span class="pill armed" id="pill">…</span>
-          </div>
-          <div class="ctl-row">
-            <button class="hbtn warn" onclick="act('pause')">Pause</button>
-            <button class="hbtn" onclick="act('resume')">Resume</button>
-            <button class="hbtn danger" onclick="act('kill')">KILL</button>
-            <button class="hbtn" onclick="act('rearm')">Re-arm</button>
-            <button class="hbtn" onclick="act('notify')">Test alert</button>
+            <button class="hbtn warn" id="btnPause" onclick="act('pause')">Pause</button>
+            <button class="hbtn danger" id="btnKill" onclick="act('kill')">KILL</button>
           </div>
           <h3>Mode</h3>
           <div class="switch-row">
@@ -603,8 +600,11 @@
           </div>
           <div class="switch-row">
             <span>Notify alerts <span class="dim" id="notifyState">…</span></span>
-            <span class="sw" id="notifySw" role="switch" aria-checked="false"
-                  title="LIVE = alerts actually send · dry-run = log only"></span>
+            <span class="notify-ctl">
+              <button class="hbtn" onclick="act('notify')">Test alert</button>
+              <span class="sw" id="notifySw" role="switch" aria-checked="false"
+                    title="LIVE = alerts actually send · dry-run = log only"></span>
+            </span>
           </div>
           <h3>Chart engine</h3>
           <div class="menu-item" data-engine="self">Self-hosted</div>
@@ -1220,6 +1220,15 @@ function renderStatus(s) {
   if (s.kill) { pill.className = 'pill killed'; pill.textContent = 'KILL TRIPPED'; }
   else if (s.paused) { pill.className = 'pill paused'; pill.textContent = 'PAUSED'; }
   else { pill.className = 'pill armed'; pill.textContent = 'ARMED'; }
+  // one Pause/Resume + one KILL/Re-arm — label, style and action follow state
+  const bp = document.getElementById('btnPause');
+  bp.textContent = s.paused ? 'Resume' : 'Pause';
+  bp.className = 'hbtn' + (s.paused ? '' : ' warn');
+  bp.onclick = () => act(s.paused ? 'resume' : 'pause');
+  const bk = document.getElementById('btnKill');
+  bk.textContent = s.kill ? 'Re-arm' : 'KILL';
+  bk.className = 'hbtn' + (s.kill ? ' warn' : ' danger');
+  bk.onclick = () => act(s.kill ? 'rearm' : 'kill');
 
   document.getElementById('hwm').textContent = num(s.hwm_equity);
   const pnl = document.getElementById('pnl');
