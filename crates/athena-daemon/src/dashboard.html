@@ -294,6 +294,43 @@
              max-width: 460px; line-height: 1.5; }
   .ap-ctl { display: flex; gap: 6px; flex: none; flex-wrap: wrap;
             justify-content: flex-end; }
+  /* ---------- Strategies (Artifacts-style library) ---------- */
+  .strat-grid { display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px; }
+  .strat-card { background: var(--bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; cursor: pointer;
+    transition: background .12s; }
+  .strat-card:hover { background: var(--hover); }
+  .sc-title { font-family: var(--font-serif); font-size: 15px;
+    color: var(--txt); margin-bottom: 4px; line-height: 1.35; }
+  .sc-src { font-size: 11.5px; color: var(--muted); margin-bottom: 9px;
+    word-break: break-all; }
+  .sc-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+  .tag { font-size: 10.5px; color: var(--dim); border: 1px solid var(--line);
+    border-radius: 999px; padding: 1px 8px; }
+  .sc-date { font-size: 10.5px; color: var(--muted); }
+  .strat-empty { text-align: center; padding: 80px 20px; }
+  .se-mark { font-family: var(--font-serif); font-size: 19px;
+    color: var(--txt); margin-bottom: 8px; }
+  .strat-form { display: flex; flex-direction: column; gap: 8px;
+    background: var(--bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px; margin-bottom: 12px; max-width: 720px; }
+  .strat-form input, .strat-form textarea {
+    background: var(--bg); border: 1px solid var(--line); color: var(--txt);
+    border-radius: 8px; padding: 9px 12px; font-size: 13px;
+    font-family: inherit; }
+  .strat-form input:focus, .strat-form textarea:focus {
+    outline: none; border-color: var(--blue); }
+  .strat-form textarea { min-height: 72px; resize: vertical; }
+  #stratDetail { max-width: 720px; }
+  .sd-title { font-family: var(--font-serif); font-size: 19px;
+    color: var(--txt); margin: 4px 0 8px; }
+  .sd-url { color: var(--blue); word-break: break-all; font-size: 13px;
+    display: inline-block; margin-bottom: 10px; }
+  .sd-notes { white-space: pre-wrap; font-size: 13.5px; line-height: 1.6;
+    color: var(--txt); background: var(--bg); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 16px; margin: 10px 0; }
+  .sd-meta { font-size: 11.5px; color: var(--muted); margin-top: 10px; }
   /* ---------- login gate ---------- */
   #loginView {
     position: fixed; inset: 0; background: var(--bg); z-index: 80;
@@ -534,6 +571,7 @@ try {
   </div>
   <a class="nav-item" data-view="trading">Trading</a>
   <a class="nav-item" data-view="hunter">Hunter</a>
+  <a class="nav-item" data-view="strategies">Strategies</a>
   <a class="nav-item" data-view="models">Models</a>
   <a class="nav-item" data-view="intel">Intel</a>
   <a class="nav-item" data-view="activity">Activity</a>
@@ -585,6 +623,7 @@ try {
   <span class="tv vmeta" data-view="trading" id="chartMeta"></span>
   <span class="tv vmeta" data-view="trading" id="paperMeta">live feed · simulated fills</span>
   <span class="tv vmeta" data-view="hunter" id="hunterMeta">scout → safety → mimo assess</span>
+  <span class="tv vmeta" data-view="strategies" id="stratMeta"></span>
   <span class="tv vmeta" data-view="models" id="rosterMeta"></span>
   <span class="tv vmeta" data-view="intel" id="copyMeta">keyless · trust prior</span>
   <span class="tv vmeta" data-view="chat" id="chatMeta">read-only · grounded in the journal · mimo</span>
@@ -661,6 +700,32 @@ try {
     <thead><tr><th>age</th><th>coin</th><th>verdict</th><th>conviction</th><th>size×</th><th>why</th></tr></thead>
     <tbody id="hunterRows"><tr><td colspan="6" class="ts">loading…</td></tr></tbody>
   </table>
+  </section>
+
+  <section class="view" id="view-strategies" data-title="Strategies">
+  <div class="controls" style="margin-bottom:10px" id="stratBar">
+    <span class="chip click active" data-tag="all">All</span>
+    <span id="stratTagChips" style="display:contents"></span>
+    <span style="flex:1"></span>
+    <button class="hbtn" id="stratNewBtn" title="Add a strategy">＋ New</button>
+  </div>
+  <div id="stratForm" class="strat-form" style="display:none">
+    <input id="sfTitle" maxlength="200" placeholder="title (optional — defaults to the link)">
+    <input id="sfUrl" maxlength="2000" placeholder="paste an Instagram reel, study, article…">
+    <input id="sfTags" maxlength="300" placeholder="tags, comma separated — momentum, us-equities, mean-reversion…">
+    <textarea id="sfNotes" maxlength="4000" placeholder="notes — what to try, entry rules, caveats…"></textarea>
+    <div class="controls">
+      <button class="hbtn" id="sfSave">Save strategy</button>
+      <button class="hbtn" id="sfCancel">Cancel</button>
+      <span class="dim" id="sfErr" style="font-size:12px; align-self:center"></span>
+    </div>
+  </div>
+  <div id="stratDetail" style="display:none"></div>
+  <div class="strat-grid" id="stratCards"></div>
+  <div id="stratEmpty" class="strat-empty" style="display:none">
+    <div class="se-mark">Your strategies live here</div>
+    <div class="dim">Press New to paste a reel or a study — tag it, review it any time.</div>
+  </div>
   </section>
 
   <section class="view" id="view-intel" data-title="Copy pipeline">
@@ -1703,6 +1768,138 @@ async function loadPaper() {
   } catch (e) { console.error('paper', e); }
 }
 
+// ---------- strategies (Artifacts-style: cards + tags + add/review) ----------
+let strategiesCache = [];
+let stratFilter = 'all';
+let stratView = 'grid';   // 'grid' | 'detail'
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function stratHost(u) {
+  try { return new URL(u).hostname.replace(/^www\./, ''); }
+  catch (e) { return u ? String(u).slice(0, 60) : ''; }
+}
+
+async function loadStrategies() {
+  try {
+    strategiesCache = await api('/api/strategies');
+    renderStrategies();
+  } catch (e) { console.error('strategies', e); }
+}
+
+function renderStrategies() {
+  const list = strategiesCache;
+  const tags = [...new Set(list.flatMap(s => s.tags || []))].sort();
+  if (stratFilter !== 'all' && !tags.includes(stratFilter)) stratFilter = 'all';
+  document.getElementById('stratTagChips').innerHTML = tags.map(t =>
+    `<span class="chip click${t === stratFilter ? ' active' : ''}" data-tag="${esc(t)}">${esc(t)}</span>`).join('');
+  document.querySelectorAll('#stratBar .chip[data-tag]').forEach(c =>
+    c.classList.toggle('active', c.dataset.tag === stratFilter));
+  document.getElementById('stratMeta').textContent = list.length
+    ? `${list.length} saved · ${tags.length} tags` : 'nothing saved yet';
+  const rows = stratFilter === 'all' ? list
+    : list.filter(s => (s.tags || []).includes(stratFilter));
+  const detail = document.getElementById('stratDetail');
+  const grid = document.getElementById('stratCards');
+  const empty = document.getElementById('stratEmpty');
+  if (stratView === 'detail') {
+    grid.style.display = 'none';
+    empty.style.display = 'none';
+    detail.style.display = '';
+  } else {
+    detail.style.display = 'none';
+    grid.style.display = '';
+    empty.style.display = list.length ? 'none' : '';
+  }
+  grid.innerHTML = rows.map(s => `
+    <div class="strat-card" data-id="${esc(s.id)}">
+      <div class="sc-title">${esc(s.title)}</div>
+      <div class="sc-src">${esc(stratHost(s.url))}</div>
+      <div class="sc-tags">${(s.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>
+      <div class="sc-date">${esc(String(s.created || '').slice(0, 10))}</div>
+    </div>`).join('');
+}
+
+function showStrategy(id) {
+  const s = strategiesCache.find(x => x.id === id);
+  if (!s) return;
+  stratView = 'detail';
+  const d = document.getElementById('stratDetail');
+  d.innerHTML = `
+    <div class="controls" style="margin-bottom:4px">
+      <button class="hbtn" id="sdBack">← Back</button>
+      <span style="flex:1"></span>
+      <button class="hbtn danger" id="sdDel">Delete</button>
+    </div>
+    <div class="sd-title">${esc(s.title)}</div>
+    <div class="sc-tags">${(s.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>
+    ${s.url ? `<a class="sd-url" href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url)}</a>` : ''}
+    ${s.notes ? `<div class="sd-notes">${esc(s.notes)}</div>` : ''}
+    <div class="sd-meta">saved ${esc(String(s.created || '').slice(0, 19).replace('T', ' '))}</div>`;
+  d.querySelector('#sdBack').addEventListener('click', () => {
+    stratView = 'grid';
+    renderStrategies();
+  });
+  d.querySelector('#sdDel').addEventListener('click', async () => {
+    if (!confirm('Delete this strategy?')) return;
+    try {
+      const r = await api('/api/strategies', { method: 'POST',
+        body: JSON.stringify({ delete: s.id }) });
+      strategiesCache = r.list || [];
+      stratView = 'grid';
+      renderStrategies();
+    } catch (e) { alert(String(e.message || e)); }
+  });
+  renderStrategies();
+}
+
+document.getElementById('stratNewBtn').addEventListener('click', () => {
+  stratView = 'grid';
+  renderStrategies();
+  const f = document.getElementById('stratForm');
+  f.style.display = '';
+  document.getElementById('sfErr').textContent = '';
+  document.getElementById('sfUrl').focus();
+});
+document.getElementById('sfCancel').addEventListener('click', () => {
+  document.getElementById('stratForm').style.display = 'none';
+});
+document.getElementById('sfSave').addEventListener('click', async () => {
+  const url = document.getElementById('sfUrl').value.trim();
+  const title = document.getElementById('sfTitle').value.trim();
+  const notes = document.getElementById('sfNotes').value.trim();
+  const tags = document.getElementById('sfTags').value.split(',')
+    .map(t => t.trim().toLowerCase()).filter(Boolean);
+  if (!url && !title) {
+    document.getElementById('sfErr').textContent = 'paste a link or give it a title';
+    return;
+  }
+  try {
+    const r = await api('/api/strategies', { method: 'POST',
+      body: JSON.stringify({ url, title, notes, tags }) });
+    strategiesCache = r.list || [];
+    ['sfUrl', 'sfTitle', 'sfTags', 'sfNotes'].forEach(i =>
+      document.getElementById(i).value = '');
+    document.getElementById('stratForm').style.display = 'none';
+    renderStrategies();
+  } catch (e) {
+    document.getElementById('sfErr').textContent = String(e.message || e);
+  }
+});
+document.getElementById('stratBar').addEventListener('click', e => {
+  const c = e.target.closest('.chip[data-tag]');
+  if (!c) return;
+  stratFilter = c.dataset.tag;
+  stratView = 'grid';
+  renderStrategies();
+});
+document.getElementById('stratCards').addEventListener('click', e => {
+  const card = e.target.closest('.strat-card');
+  if (card) showStrategy(card.dataset.id);
+});
+
 // ---------- copy pipeline (scorecard + mirror reports) ----------
 async function loadCopy() {
   try {
@@ -1758,7 +1955,7 @@ async function refresh() {
     const [s, ev] = await Promise.all([api('/api/status'), api('/api/events?limit=40')]);
     offlineNoted = false;
     renderStatus(s); renderFeed(ev);
-    loadRoster(); loadPaper(); loadCopy(); loadHunter(); // own try/catch inside — never fails the refresh
+    loadRoster(); loadPaper(); loadCopy(); loadHunter(); loadStrategies(); // own try/catch inside — never fails the refresh
   } catch (e) {
     const dot = document.getElementById('statusDot');
     dot.className = 'sdot mid'; dot.title = 'OFFLINE';
@@ -1789,7 +1986,7 @@ async function act(name) {
 // ---------- left-nav view switching (Claude-style rail) ----------
 let currentView = 'trading';
 function showView(v) {
-  const valid = ['trading', 'hunter', 'models', 'chat', 'intel', 'activity'];
+  const valid = ['trading', 'hunter', 'strategies', 'models', 'chat', 'intel', 'activity'];
   if (!valid.includes(v)) v = 'trading';
   currentView = v;
   localStorage.setItem('athena_view', v);
