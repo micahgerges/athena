@@ -353,7 +353,7 @@ def run_once(config_dir: pathlib.Path,
     events: list[str] = []
     stats = {"trending": 0, "safe": 0, "vetoed": 0, "assessed": 0,
              "cooldown": 0, "fail_cooldown": 0, "takes": 0, "watches": 0,
-             "rejects": 0}
+             "rejects": 0, "shadow_n": 0, "shadow_agree": 0}
 
     from . import safety, social
 
@@ -433,7 +433,7 @@ def run_once(config_dir: pathlib.Path,
         return events, stats
 
     def write_row(row: dict, dossier: dict | None, assessment: dict | None,
-                  status: str) -> None:
+                  status: str, shadow: dict | None = None) -> None:
         with cand_path.open("a") as f:
             f.write(json.dumps({
                 "ts": dt.datetime.now(dt.timezone.utc).isoformat(
@@ -443,6 +443,7 @@ def run_once(config_dir: pathlib.Path,
                 **row,
                 "dossier": dossier,
                 "assessment": assessment,
+                "shadow_assessment": shadow,
             }, default=str) + "\n")
 
     # fail-cooldown first: don't re-vet the same coin every pass (faster
@@ -488,23 +489,36 @@ def run_once(config_dir: pathlib.Path,
             events.append(f"SCOUT {row['symbol']} assess failed: {str(e)[:120]}")
             write_row(row, dossier, None, "assess_error")
             continue
+        # SHADOW: Laya votes in parallel on the same dossier — journaled
+        # next to mimo's verdict, NEVER used for behavior (shadow mode)
+        from . import decision_layer as dl
+        shadow = dl.assess_shadow(dossier)
+        stats["shadow_n"] += 1
+        if shadow.get("verdict") == verdict["verdict"]:
+            stats["shadow_agree"] += 1
         stats["assessed"] += 1
         stats["takes" if verdict["verdict"] == "take"
               else "watches" if verdict["verdict"] == "watch"
               else "rejects"] += 1
-        write_row(row, dossier, verdict, f"assessed_{verdict['verdict']}")
+        write_row(row, dossier, verdict,
+                  f"assessed_{verdict['verdict']}", shadow=shadow)
+        shadow_note = (f" · shadow={shadow.get('verdict')}"
+                       f"({shadow.get('conviction', '?')})"
+                       if shadow.get("verdict") else " · shadow=err")
         events.append(
             f"SCOUT {row['symbol']} → {verdict['verdict'].upper()} "
             f"(conviction {verdict['conviction']}, size ×"
-            f"{verdict['size_mult']:.2f}) — "
+            f"{verdict['size_mult']:.2f}){shadow_note} — "
             f"{'; '.join(verdict['reasons'][:2]) or 'no reasons given'}")
 
+    shadow_bit = (f" · shadow agree {stats['shadow_agree']}/{stats['shadow_n']}"
+                  if stats.get("shadow_n") else "")
     events.append(
         f"SCOUT pass: {stats['trending']} trending · {stats['safe']} safe · "
         f"{stats['vetoed']} safety-vetoed ({stats['fail_cooldown']} in "
         f"fail-cooldown) · {stats['assessed']} assessed "
         f"(take {stats['takes']} / watch {stats['watches']} / reject "
-        f"{stats['rejects']}) · posture {posture} · "
+        f"{stats['rejects']}){shadow_bit} · posture {posture} · "
         f"{sctx.get('follows_count', 0)} follows · "
         f"{stats['cooldown']} in cooldown")
     return events, stats
@@ -543,6 +557,14 @@ def run(config_dir: pathlib.Path, data_dir: pathlib.Path) -> int:
             print(e, flush=True)
         if not stats.get("enabled", True):
             print("SCOUT disabled in config/agent.yaml")
+        # exit-shadow votes: SAME process = the agent is already loaded
+        # (one model load covers entry shadow + exit shadow)
+        try:
+            from . import shadow as shadow_mod
+            for e in shadow_mod.run_pass(data_dir):
+                print(e, flush=True)
+        except Exception as e:  # noqa: BLE001 — shadow never kills the hunt
+            print(f"SCOUT shadow: pass failed ({str(e)[:120]})", flush=True)
         return 0
     finally:
         try:

@@ -97,6 +97,47 @@ MEME_QUESTIONS: dict = {
 
 SIZE_MAP = {"full": 0.8, "half": 0.5, "quarter": 0.25}
 
+# exit question for open positions (shadow mode: vote only, never acts)
+EXIT_QUESTIONS: dict = {
+    "exit_call": {
+        "type": "choice",
+        "instructions": "Should Athena close this open paper position at the next bar?",
+        "criteria": {
+            "exit": "close now — momentum dead, risk rising, or thesis broken",
+            "hold": "keep holding — structure intact, within the plan",
+        },
+    },
+}
+
+
+def assess_shadow(dossier: dict, min_conf: float = 0.55, agent=None) -> dict:
+    """Laya's parallel vote on an entry — SHADOW: journaled, never acts.
+    Returns the same shape as the mimo assessor plus engine/latency, or
+    an error record (a dead engine must never break the hunt)."""
+    try:
+        res = ask(render_state(dossier), agent=agent)
+        v = verdict_from(res["answers"], min_conf=min_conf)
+        v["engine"] = "laya-onnx"
+        v["ms"] = res["ms"]
+        return v
+    except Exception as e:  # noqa: BLE001
+        return {"engine": "laya-onnx", "error": str(e)[:200]}
+
+
+def exit_shadow(state: dict, agent=None) -> dict:
+    """Laya's exit vote for one open position state (shadow only)."""
+    try:
+        res = ask(state, questions=EXIT_QUESTIONS, agent=agent)
+        label, conf = _extract(res["answers"].get("exit_call"))
+        return {
+            "call": label if label in ("exit", "hold") else "hold",
+            "confidence": round(conf, 4),
+            "ms": res["ms"],
+            "engine": "laya-onnx",
+        }
+    except Exception as e:  # noqa: BLE001
+        return {"engine": "laya-onnx", "error": str(e)[:200]}
+
 
 def render_state(dossier: dict) -> dict:
     """Compact decision state — only what the questions ask about.

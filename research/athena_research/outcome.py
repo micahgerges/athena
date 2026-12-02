@@ -188,13 +188,87 @@ def run(hours: float = 24.0, report: bool = False,
         print("safety vetoes by rule: " + " · ".join(
             f"{r} ×{c}" for r, c in vetoes[:6]))
 
+    shadow_line = ""
+    srecs = shadow_records(rows, pf)
+    exit_votes = shadow_exit_votes(data_dir)
+    if srecs or exit_votes:
+        shadow_line = format_shadow(srecs, exit_votes)
+        print(shadow_line)
+
     if report:
         stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         path = data_dir / "bench" / f"verdict-review-{stamp}.md"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(_report_md(hours, len(rows), summary, vetoes, records))
+        path.write_text(_report_md(hours, len(rows), summary, vetoes,
+                                   records, shadow_line))
         print(f"report → {path}")
     return 0
+
+
+def shadow_records(rows: list[dict], price_fn) -> list[dict]:
+    """Rows where BOTH mimo and Laya judged: agreement + forward returns
+    per side — the head-to-head the shadow mode exists to produce."""
+    out = []
+    for r in rows:
+        ma = r.get("assessment") or {}
+        sh = r.get("shadow_assessment") or {}
+        if not ma.get("verdict") or not sh.get("verdict") or sh.get("error"):
+            continue
+        try:
+            then = float(r.get("price_usd") or 0)
+        except (TypeError, ValueError):
+            then = 0.0
+        now_px = price_fn(r.get("mint", "")) if then > 0 else None
+        ret = round((now_px / then - 1.0) * 100.0, 2) if now_px else None
+        out.append({
+            "symbol": r.get("symbol"),
+            "mimo": ma["verdict"],
+            "laya": sh["verdict"],
+            "agree": ma["verdict"] == sh["verdict"],
+            "ret_pct": ret,
+        })
+    return out
+
+
+def format_shadow(recs: list[dict], exit_votes: dict | None = None) -> str:
+    if not recs:
+        return "shadow head-to-head: no paired verdicts yet"
+    n = len(recs)
+    agree = sum(1 for r in recs if r["agree"])
+    parts = [f"shadow head-to-head (mimo vs Laya): {agree}/{n} agreement "
+             f"({agree / n:.0%})"]
+    for side in ("mimo", "laya"):
+        bits = []
+        for v in ("take", "watch", "reject"):
+            rets = [r["ret_pct"] for r in recs
+                    if r[side] == v and r["ret_pct"] is not None]
+            if rets:
+                bits.append(f"{v} n={len(rets)} mean {sum(rets)/len(rets):+.1f}%")
+        parts.append(f"{side}: " + (" · ".join(bits) if bits else "no priced"))
+    if exit_votes:
+        parts.append("shadow exits: " + " · ".join(
+            f"{k} {v}" for k, v in sorted(exit_votes.items())))
+    return " · ".join(parts)
+
+
+def shadow_exit_votes(data_dir: pathlib.Path) -> dict:
+    """Tally of Laya's journal-only exit votes (the exit side of the
+    head-to-head; outcome joins come later, once votes accumulate)."""
+    path = data_dir / "copy" / "shadow_exits.jsonl"
+    votes: dict = {}
+    if not path.exists():
+        return votes
+    for line in path.read_text().splitlines():
+        try:
+            r = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if r.get("error"):
+            votes["error"] = votes.get("error", 0) + 1
+        else:
+            c = str(r.get("call", "?")).upper()
+            votes[c] = votes.get(c, 0) + 1
+    return votes
 
 
 def _prior(path: pathlib.Path) -> list[dict]:
@@ -211,13 +285,18 @@ def _prior(path: pathlib.Path) -> list[dict]:
 
 
 def _report_md(hours: float, n: int, summary: dict,
-               vetoes: list[tuple[str, int]], records: list[dict]) -> str:
+               vetoes: list[tuple[str, int]], records: list[dict],
+               shadow_line: str = "") -> str:
     lines = [
         f"# Verdict review ({dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')})",
         "",
         f"Window: last {hours:g}h · {n} unique candidates · forward returns from",
         "the dossier price at assessment to the current DexScreener price.",
         "",
+    ]
+    if shadow_line:
+        lines += [f"**{shadow_line}**", ""]
+    lines += [
         "| verdict | n | mean | median | win% | best | worst |",
         "|---|---|---|---|---|---|---|",
     ]

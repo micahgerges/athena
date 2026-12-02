@@ -651,6 +651,64 @@ def cmd_selftest(args) -> int:
           and st["safety_failures"] == ["f1"],
           str(st))
 
+    # 25) shadow mode: paired head-to-head extraction + exit votes (no network)
+    from . import outcome as oc2
+    from . import shadow as sh
+
+    fake_agent = type("Fake", (), {
+        "predict": lambda self, state, questions=None: {
+            "answers": {
+                "final_action": {"choice": "take", "confidence": 0.8},
+                "size_band": {"choice": "half", "confidence": 0.7},
+                "red_flags": {"choice": "none", "confidence": 0.9},
+                "exit_call": {"choice": "hold", "confidence": 0.75},
+            },
+            "routing": {},
+        }})()
+    sv = dl.assess_shadow({"symbol": "T", "safety": {}}, agent=fake_agent)
+    check("shadow assess via injected engine",
+          sv.get("verdict") == "take" and sv.get("size_mult") == 0.5
+          and sv.get("engine") == "laya-onnx", str(sv))
+    ev = dl.exit_shadow({"pair": "ETH/USD", "entry_px": 100.0,
+                         "now_px": 104.0, "unreal_pct": 4.0,
+                         "age_hours": 6.0, "notional_usd": 25.0},
+                        agent=fake_agent)
+    check("shadow exit vote typed",
+          ev.get("call") == "hold" and 0.0 <= ev.get("confidence", -1) <= 1.0,
+          str(ev))
+    broken = dl.assess_shadow({"symbol": "T"}, agent=object())  # no predict
+    check("shadow fails safe to error record",
+          "error" in broken and broken.get("engine") == "laya-onnx", str(broken))
+
+    # exit state math (pure)
+    stx = sh.build_exit_state({"pair": "X", "entry_px": 100.0,
+                               "entry_bar_ms": 0, "notional": 25.0},
+                              now_px=110.0, now_ms=7_200_000)
+    check("shadow exit state math",
+          stx["unreal_pct"] == 10.0 and stx["age_hours"] == 2.0, str(stx))
+
+    # paired extraction: agreement + per-side returns (injected prices)
+    rows = [
+        {"symbol": "A", "mint": "A", "price_usd": 10.0,
+         "assessment": {"verdict": "take"},
+         "shadow_assessment": {"verdict": "take"}},
+        {"symbol": "B", "mint": "B", "price_usd": 10.0,
+         "assessment": {"verdict": "take"},
+         "shadow_assessment": {"verdict": "reject"}},
+        {"symbol": "C", "mint": "C", "price_usd": 10.0,
+         "assessment": {"verdict": "watch"},
+         "shadow_assessment": {"error": "boom"}},
+    ]
+    srecs = oc2.shadow_records(rows, lambda m: {"A": 11.0, "B": 9.0}.get(m))
+    check("shadow pairing extracts both-sided rows",
+          len(srecs) == 2 and srecs[0]["agree"] and not srecs[1]["agree"]
+          and srecs[0]["ret_pct"] == 10.0 and srecs[1]["ret_pct"] == -10.0,
+          str(srecs))
+    line = oc2.format_shadow(srecs, {"EXIT": 3, "HOLD": 7})
+    check("shadow report line",
+          "2/2" not in line and "agreement" in line and "EXIT 3" in line,
+          line)
+
     if failures:
         print(f"selftest: {len(failures)} FAILED ({failures})")
         return 1
