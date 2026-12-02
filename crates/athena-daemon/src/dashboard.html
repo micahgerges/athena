@@ -96,12 +96,17 @@
   }
   .nav-item:hover { color: var(--txt); background: var(--hover); }
   .nav-item.active { color: var(--txt); background: var(--hover); }
-  /* chat sessions, Claude-style: under everything, scrollable */
+  /* "Chats" reads as a nav tab (owner: same style + placement as the
+     others) and doubles as the collapse toggle for the session list */
   .side-sec {
     display: flex; align-items: center; justify-content: space-between;
-    color: var(--dim); font-size: 12.5px; font-weight: 500;
-    padding: 14px 12px 6px; margin: 0 4px;
+    color: var(--dim); font-size: 13.5px; cursor: pointer; user-select: none;
+    padding: 7px 10px; margin: 0 4px; border-radius: 8px;
   }
+  .side-sec:hover { color: var(--txt); background: var(--hover); }
+  .side-sec .chev { font-size: 10px; color: var(--muted); margin-left: 3px;
+                    display: inline-block; transition: transform .15s; }
+  .side-sec.collapsed .chev { transform: rotate(-90deg); }
   .side-sec button {
     background: none; border: 1px solid var(--line); color: var(--dim);
     border-radius: 6px; font-size: 12px; line-height: 1; padding: 2px 7px;
@@ -112,11 +117,16 @@
   #sideChats::-webkit-scrollbar { width: 6px; }
   #sideChats::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
   .chat-item {
-    display: block; padding: 6px 10px; margin: 0 4px; border-radius: 8px;
-    color: var(--dim); font-size: 12.5px; cursor: pointer;
+    display: block; padding: 6px 10px 6px 26px; margin: 0 4px; border-radius: 8px;
+    color: var(--dim); font-size: 12.5px; cursor: pointer; position: relative;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     user-select: none;
   }
+  .chat-item::before {
+    content: "○"; position: absolute; left: 10px; top: 50%;
+    transform: translateY(-50%); color: var(--muted); font-size: 10px;
+  }
+  .chat-item.active::before { color: var(--txt); }
   .chat-item:hover { color: var(--txt); background: var(--hover); }
   .chat-item.active { color: var(--txt); background: var(--hover); }
   /* ---------- bottom account row (Claude's "name · plan" pattern) ---------- */
@@ -309,11 +319,13 @@
   </div>
   <a class="nav-item" data-view="chart">Chart</a>
   <a class="nav-item" data-view="trading">Trading</a>
+  <a class="nav-item" data-view="hunter">Hunter</a>
   <a class="nav-item" data-view="models">Models</a>
   <a class="nav-item" data-view="intel">Intel</a>
   <a class="nav-item" data-view="activity">Activity</a>
-  <div class="side-sec">Chats
-    <button onclick="newChat();showView('chat')" title="New chat">＋</button>
+  <div class="side-sec" id="chatsHdr" title="Collapse / expand sessions">
+    <span>Chats<span class="chev">⌄</span></span>
+    <button onclick="event.stopPropagation();newChat();showView('chat')" title="New chat">＋</button>
   </div>
   <div id="sideChats"><div class="chat-item" style="pointer-events:none;opacity:.6">loading…</div></div>
   <div class="side-account">
@@ -445,7 +457,9 @@
     <tbody id="paperTrades"><tr><td colspan="7" class="ts">no closed trades yet</td></tr></tbody>
   </table>
   <div class="grid" id="paperStats" style="margin-top:8px"><div class="card"><div class="v">–</div></div></div>
+  </section>
 
+  <section class="view" id="view-hunter">
   <h2>Hunter <span class="tv" id="hunterMeta">scout → safety → mimo assess</span></h2>
   <div class="grid" id="hunterCards"><div class="card"><div class="v">–</div></div></div>
   <table style="margin-top:8px">
@@ -1366,7 +1380,7 @@ async function act(name) {
 // ---------- left-nav view switching (Claude-style rail) ----------
 let currentView = 'chart';
 function showView(v) {
-  const valid = ['chart', 'trading', 'models', 'chat', 'intel', 'activity'];
+  const valid = ['chart', 'trading', 'hunter', 'models', 'chat', 'intel', 'activity'];
   if (!valid.includes(v)) v = 'chart';
   currentView = v;
   localStorage.setItem('athena_view', v);
@@ -1502,6 +1516,16 @@ document.getElementById('rightHide').addEventListener('click', () => setRightHid
 document.getElementById('rightShow').addEventListener('click', () => setRightHidden(false));
 if (localStorage.getItem('athena_side_hidden')) setSideHidden(true);
 if (localStorage.getItem('athena_right_hidden')) setRightHidden(true);
+
+// collapsible Chats section (the header row doubles as the toggle)
+function setChatsCollapsed(hide) {
+  document.getElementById('sideChats').style.display = hide ? 'none' : '';
+  document.getElementById('chatsHdr').classList.toggle('collapsed', hide);
+  localStorage.setItem('athena_chats_collapsed', hide ? '1' : '');
+}
+document.getElementById('chatsHdr').addEventListener('click', () =>
+  setChatsCollapsed(document.getElementById('sideChats').style.display !== 'none'));
+if (localStorage.getItem('athena_chats_collapsed')) setChatsCollapsed(true);
 
 initChart();
 refresh();
