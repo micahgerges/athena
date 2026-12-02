@@ -20,6 +20,9 @@
     --font-serif: "Copernicus", ui-serif, Georgia, "Times New Roman", serif;
     --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono",
                  Menlo, Consolas, "Liberation Mono", monospace;
+    /* appearance-driven (Settings → Appearance overrides these) */
+    --chat-font: var(--font-serif);
+    --chat-w: 760px;
     --side-w: 188px;   /* draggable sidebar width (persisted) */
   }
   * { box-sizing: border-box; }
@@ -272,6 +275,20 @@
   }
   .key-row input:focus { outline: none; border-color: var(--blue); }
   .key-row .hbtn { padding: 6px 12px; font-size: 12px; }
+  /* ---------- Settings → Appearance ---------- */
+  html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after {
+    transition: none !important; animation: none !important;
+  }
+  .ap-row {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 18px; padding: 13px 0; border-bottom: 1px solid var(--line);
+  }
+  .ap-row:last-of-type { border-bottom: none; }
+  .ap-label { font-size: 13.5px; color: var(--txt); }
+  .ap-desc { font-size: 11.5px; color: var(--muted); margin-top: 3px;
+             max-width: 460px; line-height: 1.5; }
+  .ap-ctl { display: flex; gap: 6px; flex: none; flex-wrap: wrap;
+            justify-content: flex-end; }
   /* ---------- login gate ---------- */
   #loginView {
     position: fixed; inset: 0; background: var(--bg); z-index: 80;
@@ -391,10 +408,10 @@
   .chat { flex: 1 1 0; min-height: 0; overflow-y: auto;
           display: flex; flex-direction: column; gap: 18px;
           padding: 6px 2px 14px; }
-  .turn { max-width: 760px; width: 100%; margin: 0 auto;
+  .turn { max-width: var(--chat-w); width: 100%; margin: 0 auto;
           display: flex; flex-direction: column; gap: 7px; }
   .cmsg { white-space: pre-wrap; word-break: break-word;
-          font-family: var(--font-serif); font-size: 15px; line-height: 1.62; }
+          font-family: var(--chat-font); font-size: 15px; line-height: 1.62; }
   .cmsg.user { background: var(--bg); border: 1px solid var(--line);
                border-radius: 14px; padding: 12px 16px; }
   .cmsg.assistant { color: var(--txt); padding: 0 4px; }
@@ -407,7 +424,7 @@
                  color: var(--muted); border-radius: 6px; font-size: 11px;
                  font-family: var(--font-mono); }
   .cact button:hover { color: var(--txt); background: var(--hover); }
-  .chatbar { display: flex; align-items: center; gap: 6px; max-width: 760px;
+  .chatbar { display: flex; align-items: center; gap: 6px; max-width: var(--chat-w);
              width: 100%; margin: 0 auto; background: var(--bg);
              border: 1px solid var(--line); border-radius: 26px;
              padding: 5px 6px 5px 18px; }
@@ -421,7 +438,7 @@
              font-size: 16px; font-weight: 700; line-height: 1; cursor: pointer; }
   #chatBtn:hover { opacity: .85; }
   #chatBtn:disabled { opacity: .4; cursor: default; }
-  .chat-note { max-width: 760px; width: 100%; margin: 9px auto 0;
+  .chat-note { max-width: var(--chat-w); width: 100%; margin: 9px auto 0;
                text-align: center; color: var(--muted); font-size: 11px; }
   .locknote { color: var(--amber); font-size: 12px; }
   .chip.active { border-color: var(--line); color: var(--txt); background: var(--hover); }
@@ -448,6 +465,31 @@
   .tv { color: var(--dim); font-size: 11px; }
   .tv a { color: var(--blue); text-decoration: none; }
 </style>
+<script>
+/* instant appearance before first paint — keep the values in sync with
+   applyAppearance() in the main script below (vars only; chart bits
+   are applied there once the engines exist) */
+try {
+  var AP0 = JSON.parse(localStorage.getItem('athena_appearance') || '{}');
+  var R0 = document.documentElement;
+  if (AP0.theme === 'pitch') {
+    R0.style.setProperty('--bg', '#000000');
+    R0.style.setProperty('--card', '#0b0b0a');
+    R0.style.setProperty('--line', '#1d1d1c');
+    R0.style.setProperty('--hover', '#1f1f1e');
+    R0.style.setProperty('--hover-dark', '#141414');
+  }
+  if (AP0.iface === 'sans') R0.style.setProperty('--font-mono',
+    'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif');
+  if (AP0.chatFont === 'mono') R0.style.setProperty('--chat-font', 'var(--font-mono)');
+  if (AP0.chatW) R0.style.setProperty('--chat-w', AP0.chatW + 'px');
+  if (AP0.contrast === 'high') {
+    R0.style.setProperty('--dim', '#e8e6dc');
+    R0.style.setProperty('--muted', '#c6c4ba');
+  }
+  if (AP0.motion === 'reduced') R0.classList.add('reduce-motion');
+} catch (e) {}
+</script>
 </head>
 <body>
 <nav id="sidebar">
@@ -613,6 +655,7 @@
     <div class="modal-body">
       <nav class="modal-nav">
         <a class="mnav active" data-pane="general">General</a>
+        <a class="mnav" data-pane="appearance">Appearance</a>
         <a class="mnav" data-pane="keys">API keys</a>
       </nav>
       <div class="modal-pane">
@@ -643,6 +686,76 @@
           <h3>Account</h3>
           <div class="menu-item" id="miToken">Dashboard token…</div>
           <div class="menu-item" id="miLogout">Sign out</div>
+        </div>
+        <div class="pane" id="pane-appearance" style="display:none">
+          <h3>Theme</h3>
+          <div class="ap-row">
+            <div class="ap-label">Base palette
+              <div class="ap-desc">Dark is the graphite Claude-style palette; Pitch black is pure black with near-black surfaces.</div>
+            </div>
+            <div class="ap-ctl">
+              <span class="chip click" data-ap="theme" data-val="dark">Dark</span>
+              <span class="chip click" data-ap="theme" data-val="pitch">Pitch black</span>
+            </div>
+          </div>
+          <h3>Type</h3>
+          <div class="ap-row">
+            <div class="ap-label">Interface font
+              <div class="ap-desc">The whole UI — terminal mono, or the system sans.</div>
+            </div>
+            <div class="ap-ctl">
+              <span class="chip click" data-ap="iface" data-val="mono">Terminal</span>
+              <span class="chip click" data-ap="iface" data-val="sans">Sans</span>
+            </div>
+          </div>
+          <div class="ap-row">
+            <div class="ap-label">Chat response font
+              <div class="ap-desc">How replies are typeset in conversations.</div>
+            </div>
+            <div class="ap-ctl">
+              <span class="chip click" data-ap="chatFont" data-val="serif">Serif</span>
+              <span class="chip click" data-ap="chatFont" data-val="mono">Mono</span>
+            </div>
+          </div>
+          <div class="ap-row">
+            <div class="ap-label">Chat width
+              <div class="ap-desc">Reading column for conversations.</div>
+            </div>
+            <div class="ap-ctl">
+              <span class="chip click" data-ap="chatW" data-val="640">Narrow</span>
+              <span class="chip click" data-ap="chatW" data-val="760">Default</span>
+              <span class="chip click" data-ap="chatW" data-val="960">Wide</span>
+            </div>
+          </div>
+          <h3>Accessibility</h3>
+          <div class="ap-row">
+            <div class="ap-label">Motion
+              <div class="ap-desc">Reduce transitions and animations across the app.</div>
+            </div>
+            <div class="ap-ctl">
+              <span class="chip click" data-ap="motion" data-val="full">Full</span>
+              <span class="chip click" data-ap="motion" data-val="reduced">Reduced</span>
+            </div>
+          </div>
+          <div class="ap-row">
+            <div class="ap-label">Contrast
+              <div class="ap-desc">Brighter secondary text for easier reading.</div>
+            </div>
+            <div class="ap-ctl">
+              <span class="chip click" data-ap="contrast" data-val="standard">Standard</span>
+              <span class="chip click" data-ap="contrast" data-val="high">High</span>
+            </div>
+          </div>
+          <h3>Chart</h3>
+          <div class="ap-row">
+            <div class="ap-label">Grid lines
+              <div class="ap-desc">Price/time grid on the market charts.</div>
+            </div>
+            <div class="ap-ctl">
+              <span class="chip click" data-ap="chartGrid" data-val="on">On</span>
+              <span class="chip click" data-ap="chartGrid" data-val="off">Off</span>
+            </div>
+          </div>
         </div>
         <div class="pane" id="pane-keys" style="display:none">
           <h3>API keys</h3>
@@ -1750,6 +1863,71 @@ function syncEngineMenu() {
   });
 })();
 
+// ---------- appearance (Settings → Appearance; head script does the
+// pre-paint vars, this handles everything incl. the chart engines) ----------
+const AP_DEFS = { theme: 'dark', iface: 'mono', chatFont: 'serif',
+                  chatW: '760', motion: 'full', contrast: 'standard',
+                  chartGrid: 'on' };
+let AP = Object.assign({}, AP_DEFS);
+try { Object.assign(AP, JSON.parse(localStorage.getItem('athena_appearance') || '{}')); }
+catch (e) { /* corrupt store → defaults */ }
+
+function themeBg() { return AP.theme === 'pitch' ? '#000000' : '#141413'; }
+
+function applyChartAppearance() {
+  const g = AP.chartGrid !== 'off' ? '#30302e' : 'transparent';
+  const bg = themeBg();
+  if (chart) { try {
+    chart.applyOptions({
+      grid: { vertLines: { color: g }, horzLines: { color: g } },
+      layout: { background: { color: bg } },
+    });
+  } catch (e) { /* engine not ready */ } }
+  if (kc) { try {
+    kc.setStyles({ grid: { horizontal: { color: g }, vertical: { color: g } } });
+  } catch (e) { /* engine not ready */ } }
+}
+
+function applyAppearance() {
+  const R = document.documentElement;
+  const set = (k, v) => R.style.setProperty(k, v);
+  const clr = k => R.style.removeProperty(k);
+  if (AP.theme === 'pitch') {
+    set('--bg', '#000000'); set('--card', '#0b0b0a');
+    set('--line', '#1d1d1c'); set('--hover', '#1f1f1e');
+    set('--hover-dark', '#141414');
+  } else {
+    ['--bg', '--card', '--line', '--hover', '--hover-dark'].forEach(clr);
+  }
+  if (AP.iface === 'sans') set('--font-mono',
+    'ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif');
+  else clr('--font-mono');
+  if (AP.chatFont === 'mono') set('--chat-font', 'var(--font-mono)');
+  else clr('--chat-font');
+  if (AP.chatW !== '760') set('--chat-w', AP.chatW + 'px'); else clr('--chat-w');
+  if (AP.contrast === 'high') { set('--dim', '#e8e6dc'); set('--muted', '#c6c4ba'); }
+  else { clr('--dim'); clr('--muted'); }
+  R.classList.toggle('reduce-motion', AP.motion === 'reduced');
+  const tb = document.getElementById('toolsBox');
+  if (tb) tb.style.background = themeBg();
+  applyChartAppearance();
+}
+
+function syncAppearanceChips() {
+  document.querySelectorAll('#pane-appearance .chip[data-ap]').forEach(c =>
+    c.classList.toggle('active', AP[c.dataset.ap] === c.dataset.val));
+}
+document.getElementById('pane-appearance').addEventListener('click', e => {
+  const c = e.target.closest('.chip[data-ap]');
+  if (!c) return;
+  AP[c.dataset.ap] = c.dataset.val;
+  localStorage.setItem('athena_appearance', JSON.stringify(AP));
+  applyAppearance();
+  syncAppearanceChips();
+});
+applyAppearance();          // vars at parse time (chart parts no-op yet)
+syncAppearanceChips();
+
 // ---------- settings modal (Claude's settings page pattern) ----------
 const SET_KEYS = ['FOMOAPI_KEY', 'LSE_API_KEY', 'HELIUS_API_KEY'];
 function openSettings(pane) {
@@ -1757,8 +1935,8 @@ function openSettings(pane) {
   const want = pane || 'general';
   document.querySelectorAll('.mnav').forEach(n =>
     n.classList.toggle('active', n.dataset.pane === want));
-  document.getElementById('pane-general').style.display = want === 'general' ? '' : 'none';
-  document.getElementById('pane-keys').style.display = want === 'keys' ? '' : 'none';
+  document.querySelectorAll('.modal-pane .pane').forEach(p =>
+    p.style.display = p.id === 'pane-' + want ? '' : 'none');
   if (want === 'keys') loadKeys();
 }
 function closeSettings() {
@@ -1873,6 +2051,7 @@ function startApp() {
   window.__athenaBooted = true;
   document.getElementById('loginView').style.display = 'none';
   initChart();
+  applyAppearance();   // chart engines exist now (grid/theme live-apply)
   // restore the saved engine (self/tools/tv) — this call used to live in
   // buildPairButtons; without it a saved "pro tools" left #chart visible
   // while loadBars silently skipped = the owner's EMPTY box
