@@ -958,8 +958,8 @@ async function applyMode() {
       note.textContent = 'tools engine failed to load — self-hosted chart still works';
       return;
     }
-    bootTools(curPair);
-    return;
+    if (curPair) bootTools(curPair);   // no pair yet → the status seed
+    return;                            // re-applies with the real pair
   }
 
   note.textContent = '';
@@ -1017,7 +1017,9 @@ function selectPair(p) {
   renderMarkers();   // markers belong to THIS coin only (re-filter now,
                      // before the new bars even arrive)
   renderTvPosition();
-  if (chartMode === 'tv') applyMode(); else loadBars();
+  // self → bars; tools/tv → re-apply the engine WITH this pair (loadBars
+  // silently no-ops in tools mode = the blank box a saved engine hit)
+  if (chartMode === 'self') loadBars(); else applyMode();
 }
 
 // ---------- chart: open/closed position overlays ----------
