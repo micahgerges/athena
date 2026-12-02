@@ -420,7 +420,12 @@
   .chip.active { border-color: var(--line); color: var(--txt); background: var(--hover); }
   .chip.click { cursor: pointer; }
   .chip.click:hover { border-color: var(--dim); }
-  #chartBox { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 0; position: relative; overflow: hidden; }
+  /* padding2px = the SAME tone as the bg (invisible — no inner box):
+     it exists only so the chart's own grid/scale lines (same #30302e
+     as this border) can never TOUCH the outer border — that fusion
+     was the "double line" (pixel-verified: border+line merged into
+     a4-device-px block on top/left/right) */
+  #chartBox { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 2px; position: relative; overflow: hidden; }
   #chart { width: 100%; height: 400px; }
   #chartNote { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--dim); font-size: 13px; pointer-events: none; }
   /* position card floating over the TradingView iframe (TV's free embed
@@ -707,12 +712,9 @@ function initChart() {
   if (chart || !window.LightweightCharts) return;
   chart = LightweightCharts.createChart(document.getElementById('chart'), {
     layout: { background: { color: '#141413' }, textColor: '#b0aea5', attributionLogo: false },
-    // NO scale-separator lines and NO grid: #chartBox owns the single
-    // clean border — grid lines landing adjacent to it (same tone)
-    // were the "double lines" the owner saw; LWC can't inset the grid.
-    grid: { vertLines: { color: 'transparent' }, horzLines: { color: 'transparent' } },
-    rightPriceScale: { borderColor: 'transparent' },
-    timeScale: { borderColor: 'transparent', timeVisible: true, secondsVisible: false },
+    grid: { vertLines: { color: '#30302e' }, horzLines: { color: '#30302e' } },
+    rightPriceScale: { borderColor: '#30302e' },
+    timeScale: { borderColor: '#30302e', timeVisible: true, secondsVisible: false },
     crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
     autoSize: true,
   });
@@ -804,7 +806,7 @@ async function bootTools(pair) {
       kc = klinecharts.init('toolsBox');
       try {
         kc.setStyles({
-          grid: { horizontal: { color: 'transparent' }, vertical: { color: 'transparent' } },
+          grid: { horizontal: { color: '#30302e' }, vertical: { color: '#30302e' } },
           candle: { bar: {
             upColor: '#3fb96f', downColor: '#e5484d', noChangeColor: '#87867f',
             upBorderColor: '#3fb96f', downBorderColor: '#e5484d',
@@ -812,7 +814,7 @@ async function bootTools(pair) {
           } },
           xAxis: { tickText: { color: '#b0aea5' } },
           yAxis: { tickText: { color: '#b0aea5' } },
-          separator: { color: 'transparent' },   // #toolsBox owns the border
+          separator: { color: '#30302e' },
         });
       } catch (e) { console.error('kline styles', e); }
       // v10 DataLoader: the library PULLS from our /api/bars and we push
