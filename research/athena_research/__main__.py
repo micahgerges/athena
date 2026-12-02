@@ -790,6 +790,37 @@ def cmd_selftest(args) -> int:
         check("lse key from env", lse_mod._key() == "lse_test_x")
     finally:
         del os.environ["LSE_API_KEY"]
+    # dashboard Settings store (keys.py): env wins, store is the fallback
+    import json
+
+    from . import keys as keys_mod
+    saved_tk = os.environ.pop("ATHENA_TEST_KEY", None)
+    saved_kf = os.environ.get("ATHENA_KEYS_FILE")
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            kf = pathlib.Path(td) / "keys.json"
+            kf.write_text(json.dumps({"ATHENA_TEST_KEY": "from_settings"}))
+            os.environ["ATHENA_KEYS_FILE"] = str(kf)
+            check("keys: settings-store value",
+                  keys_mod.key("ATHENA_TEST_KEY") == "from_settings")
+            os.environ["ATHENA_TEST_KEY"] = "from_env"
+            check("keys: store overrides env (UI must take effect)",
+                  keys_mod.key("ATHENA_TEST_KEY") == "from_settings")
+            del os.environ["ATHENA_TEST_KEY"]
+            kf.unlink()
+            os.environ["ATHENA_TEST_KEY"] = "from_env"
+            check("keys: env used when store lacks key",
+                  keys_mod.key("ATHENA_TEST_KEY") == "from_env")
+            del os.environ["ATHENA_TEST_KEY"]
+            check("keys: missing → empty",
+                  keys_mod.key("ATHENA_TEST_KEY") == "")
+    finally:
+        if saved_tk is not None:
+            os.environ["ATHENA_TEST_KEY"] = saved_tk
+        if saved_kf is not None:
+            os.environ["ATHENA_KEYS_FILE"] = saved_kf
+        else:
+            os.environ.pop("ATHENA_KEYS_FILE", None)
     with tempfile.TemporaryDirectory() as td:
         calls: list = []
 

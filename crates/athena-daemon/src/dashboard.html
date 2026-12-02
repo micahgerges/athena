@@ -172,6 +172,7 @@
     gap: 10px; padding: 8px 9px; font-size: 13px; color: var(--txt);
   }
   .switch-row .dim { color: var(--dim); font-size: 11.5px; }
+  .dim { color: var(--dim); }   /* generic dim text (modal notes etc.) */
   .sw {
     position: relative; width: 34px; height: 18px; border-radius: 999px;
     background: var(--line); border: 1px solid var(--line); cursor: pointer;
@@ -193,6 +194,63 @@
   .menu-item:hover { background: var(--hover); }
   .menu-item.on::after { content: "●"; float: right; color: var(--green); font-size: 9px; padding-top: 3px; }
   .menu-sep { height: 1px; background: var(--line); margin: 5px 4px; }
+  /* ---------- settings modal (Claude's settings page pattern) ---------- */
+  .modal-ov {
+    position: fixed; inset: 0; background: rgba(0,0,0,.62);
+    display: none; align-items: center; justify-content: center; z-index: 60;
+  }
+  .modal-ov.open { display: flex; }
+  .modal {
+    width: min(780px, 93vw); max-height: 86vh; background: var(--bg);
+    border: 1px solid var(--line); border-radius: 14px;
+    display: flex; flex-direction: column; overflow: hidden;
+    box-shadow: 0 24px 64px rgba(0,0,0,.6);
+  }
+  .modal-head {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 15px 20px; border-bottom: 1px solid var(--line);
+    font-family: var(--font-serif); font-size: 17px; font-weight: 600;
+  }
+  .modal-head button {
+    background: none; border: none; color: var(--dim); cursor: pointer;
+    font-size: 21px; line-height: 1; padding: 2px 7px; border-radius: 6px;
+    font-family: inherit;
+  }
+  .modal-head button:hover { color: var(--txt); background: var(--hover); }
+  .modal-body { display: flex; min-height: 0; flex: 1; }
+  .modal-nav {
+    width: 176px; flex: none; border-right: 1px solid var(--line);
+    padding: 10px 8px; display: flex; flex-direction: column; gap: 2px;
+  }
+  .mnav {
+    padding: 8px 10px; border-radius: 8px; color: var(--dim);
+    font-size: 13.5px; cursor: pointer; user-select: none;
+  }
+  .mnav:hover { background: var(--hover); color: var(--txt); }
+  .mnav.active { background: var(--hover); color: var(--txt); }
+  .modal-pane { flex: 1; overflow-y: auto; padding: 18px 22px; min-width: 0; }
+  .pane h3 {
+    font-family: var(--font-serif); font-size: 15px; font-weight: 600;
+    color: var(--dim); margin: 20px 0 8px;
+  }
+  .pane h3:first-child { margin-top: 0; }
+  .pane .ctl-row, .pane .switch-row { padding-left: 0; padding-right: 0; }
+  .pane .menu-item { margin: 0; }
+  /* API key rows */
+  .key-row {
+    display: flex; align-items: center; gap: 8px; padding: 9px 0;
+    border-bottom: 1px solid var(--line); flex-wrap: wrap;
+  }
+  .key-row .kname { width: 148px; font-size: 12.5px; color: var(--txt); }
+  .key-row .kstat { width: 96px; font-size: 11.5px; color: var(--muted); }
+  .key-row input {
+    flex: 1; min-width: 140px; background: var(--bg);
+    border: 1px solid var(--line); color: var(--txt);
+    border-radius: 8px; padding: 7px 10px; font-size: 12.5px;
+    font-family: inherit;
+  }
+  .key-row input:focus { outline: none; border-color: var(--blue); }
+  .key-row .hbtn { padding: 6px 12px; font-size: 12px; }
   /* ---------- views (one visible at a time) ---------- */
   .view { display: none; }
   .view.active { display: block; }
@@ -364,34 +422,7 @@
       </svg>
     </a>
     <div class="acct-menu" id="acctMenu" style="display:none">
-      <div class="menu-label">Settings</div>
-      <div class="ctl-row">
-        <span class="pill armed" id="pill">…</span>
-      </div>
-      <div class="ctl-row">
-        <button class="hbtn warn" onclick="act('pause')">Pause</button>
-        <button class="hbtn" onclick="act('resume')">Resume</button>
-        <button class="hbtn danger" onclick="act('kill')">KILL</button>
-        <button class="hbtn" onclick="act('rearm')">Re-arm</button>
-        <button class="hbtn" onclick="act('notify')">Test alert</button>
-      </div>
-      <div class="menu-label">Mode</div>
-      <div class="switch-row">
-        <span>Paper mode <span class="dim">· M0.5 · locked</span></span>
-        <span class="sw on locked" role="switch" aria-checked="true"
-              title="Locks until the readiness gate passes (M4 = $50 real, majors only)"></span>
-      </div>
-      <div class="switch-row">
-        <span>Notify alerts <span class="dim" id="notifyState">…</span></span>
-        <span class="sw" id="notifySw" role="switch" aria-checked="false"
-              title="LIVE = alerts actually send · dry-run = log only"></span>
-      </div>
-      <div class="menu-sep"></div>
-      <div class="menu-item" id="miToken">Dashboard token…</div>
-      <div class="menu-label">Chart engine</div>
-      <div class="menu-item" data-engine="self">Self-hosted</div>
-      <div class="menu-item" data-engine="tools">Pro tools</div>
-      <div class="menu-item" data-engine="tv">TradingView</div>
+      <div class="menu-item" id="miSettings">Settings</div>
       <div class="menu-sep"></div>
       <div class="menu-item" id="miWidth">Reset sidebar width</div>
       <div class="menu-item" id="miRepo">GitHub repository</div>
@@ -516,6 +547,81 @@
   </section>
 
 </main>
+<!-- Claude-style settings modal: left nav + panes (owner's screenshot) -->
+<div class="modal-ov" id="settingsModal">
+  <div class="modal">
+    <div class="modal-head">
+      <span>Settings</span>
+      <button id="setClose" title="Close">×</button>
+    </div>
+    <div class="modal-body">
+      <nav class="modal-nav">
+        <a class="mnav active" data-pane="general">General</a>
+        <a class="mnav" data-pane="keys">API keys</a>
+      </nav>
+      <div class="modal-pane">
+        <div class="pane" id="pane-general">
+          <h3>Controls</h3>
+          <div class="ctl-row">
+            <span class="pill armed" id="pill">…</span>
+          </div>
+          <div class="ctl-row">
+            <button class="hbtn warn" onclick="act('pause')">Pause</button>
+            <button class="hbtn" onclick="act('resume')">Resume</button>
+            <button class="hbtn danger" onclick="act('kill')">KILL</button>
+            <button class="hbtn" onclick="act('rearm')">Re-arm</button>
+            <button class="hbtn" onclick="act('notify')">Test alert</button>
+          </div>
+          <h3>Mode</h3>
+          <div class="switch-row">
+            <span>Paper mode <span class="dim">· M0.5 · locked</span></span>
+            <span class="sw on locked" role="switch" aria-checked="true"
+                  title="Locks until the readiness gate passes (M4 = $50 real, majors only)"></span>
+          </div>
+          <div class="switch-row">
+            <span>Notify alerts <span class="dim" id="notifyState">…</span></span>
+            <span class="sw" id="notifySw" role="switch" aria-checked="false"
+                  title="LIVE = alerts actually send · dry-run = log only"></span>
+          </div>
+          <h3>Chart engine</h3>
+          <div class="menu-item" data-engine="self">Self-hosted</div>
+          <div class="menu-item" data-engine="tools">Pro tools</div>
+          <div class="menu-item" data-engine="tv">TradingView</div>
+          <h3>Account</h3>
+          <div class="menu-item" id="miToken">Dashboard token…</div>
+        </div>
+        <div class="pane" id="pane-keys" style="display:none">
+          <h3>API keys</h3>
+          <div class="dim" style="font-size:12px;margin-bottom:10px">
+            saved to the data volume (never printed, never returned in
+            full) · a saved value overrides .env until you Clear it
+          </div>
+          <div class="key-row" data-key="FOMOAPI_KEY">
+            <span class="kname">FOMOAPI_KEY</span>
+            <span class="kstat" id="st-FOMOAPI_KEY">…</span>
+            <input type="password" id="ki-FOMOAPI_KEY" placeholder="paste new key…" autocomplete="off">
+            <button class="hbtn" onclick="saveKey('FOMOAPI_KEY')">Save</button>
+            <button class="hbtn" onclick="clearKey('FOMOAPI_KEY')">Clear</button>
+          </div>
+          <div class="key-row" data-key="LSE_API_KEY">
+            <span class="kname">LSE_API_KEY</span>
+            <span class="kstat" id="st-LSE_API_KEY">…</span>
+            <input type="password" id="ki-LSE_API_KEY" placeholder="paste new key…" autocomplete="off">
+            <button class="hbtn" onclick="saveKey('LSE_API_KEY')">Save</button>
+            <button class="hbtn" onclick="clearKey('LSE_API_KEY')">Clear</button>
+          </div>
+          <div class="key-row" data-key="HELIUS_API_KEY">
+            <span class="kname">HELIUS_API_KEY</span>
+            <span class="kstat" id="st-HELIUS_API_KEY">…</span>
+            <input type="password" id="ki-HELIUS_API_KEY" placeholder="paste new key…" autocomplete="off">
+            <button class="hbtn" onclick="saveKey('HELIUS_API_KEY')">Save</button>
+            <button class="hbtn" onclick="clearKey('HELIUS_API_KEY')">Clear</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
 <script src="/vendor/lightweight-charts.js"></script>
 <script>
 let TOKEN = localStorage.getItem('athena_token') || '';
@@ -1409,7 +1515,7 @@ async function refresh() {
   } catch (e) {
     document.getElementById('pill').className = 'pill killed';
     document.getElementById('pill').textContent = 'OFFLINE';
-    document.getElementById('acctMenu').style.display = 'block'; // pill lives here now
+    document.getElementById('settingsModal').classList.add('open'); // pill lives here now
     if (!offlineNoted) { offlineNoted = true; setSideHidden(false); } // make it VISIBLE once
     console.error(e);
   }
@@ -1546,6 +1652,66 @@ function syncEngineMenu() {
     menu.style.display = 'none';
   });
 })();
+
+// ---------- settings modal (Claude's settings page pattern) ----------
+const SET_KEYS = ['FOMOAPI_KEY', 'LSE_API_KEY', 'HELIUS_API_KEY'];
+function openSettings(pane) {
+  document.getElementById('settingsModal').classList.add('open');
+  const want = pane || 'general';
+  document.querySelectorAll('.mnav').forEach(n =>
+    n.classList.toggle('active', n.dataset.pane === want));
+  document.getElementById('pane-general').style.display = want === 'general' ? '' : 'none';
+  document.getElementById('pane-keys').style.display = want === 'keys' ? '' : 'none';
+  if (want === 'keys') loadKeys();
+}
+function closeSettings() {
+  document.getElementById('settingsModal').classList.remove('open');
+}
+document.getElementById('miSettings').addEventListener('click', () => {
+  document.getElementById('acctMenu').style.display = 'none';
+  openSettings();
+});
+document.getElementById('setClose').addEventListener('click', closeSettings);
+document.getElementById('settingsModal').addEventListener('click', e => {
+  if (e.target === document.getElementById('settingsModal')) closeSettings();
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeSettings();
+});
+document.querySelectorAll('.mnav').forEach(n =>
+  n.addEventListener('click', () => openSettings(n.dataset.pane)));
+
+async function loadKeys() {
+  try {
+    const s = await api('/api/settings');
+    SET_KEYS.forEach(k => {
+      const info = ((s.keys || {})[k]) || {};
+      const el = document.getElementById('st-' + k);
+      if (el) el.textContent = info.set
+        ? ('set ' + (info.hint || '') + (info.src ? ' · ' + info.src : ''))
+        : 'not set';
+    });
+  } catch (e) { console.error('settings', e); }
+}
+async function saveKey(name) {
+  const inp = document.getElementById('ki-' + name);
+  const v = (inp.value || '').trim();
+  if (!v) return;
+  try {
+    await api('/api/settings', { method: 'POST',
+      body: JSON.stringify({ key: name, value: v }) });
+    inp.value = '';
+    loadKeys();
+  } catch (e) { alert(String(e.message || e)); }
+}
+async function clearKey(name) {
+  if (!confirm('Clear ' + name + '?')) return;
+  try {
+    await api('/api/settings', { method: 'POST',
+      body: JSON.stringify({ key: name, value: '' }) });
+    loadKeys();
+  } catch (e) { alert(String(e.message || e)); }
+}
 
 // ---------- settings toggles + hideable rails ----------
 let notifyCache = null;

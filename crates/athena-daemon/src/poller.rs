@@ -104,6 +104,17 @@ fn fomoapi_key() -> Result<String, String> {
 }
 
 fn secret_value(name: &str) -> Result<String, String> {
+    // Settings store first — a key entered in the dashboard UI must
+    // take effect (Clear falls back to env)
+    if let Ok(raw) = fs::read_to_string("/app/data/api_keys.json") {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(s) = v.get(name).and_then(|x| x.as_str()) {
+                if !s.is_empty() {
+                    return Ok(s.to_string());
+                }
+            }
+        }
+    }
     if let Ok(v) = std::env::var(name) {
         if !v.is_empty() {
             return Ok(v);

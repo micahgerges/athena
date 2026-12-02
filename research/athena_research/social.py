@@ -48,18 +48,13 @@ def _net_name(v) -> str:
 
 
 def _key() -> str:
-    import os
-    v = os.environ.get("FOMOAPI_KEY", "")
+    from . import keys as keys_mod
+    v = keys_mod.key("FOMOAPI_KEY")
     if v:
         return v
-    p = pathlib.Path("/app/.env")
-    if p.exists():
-        for line in p.read_text().splitlines():
-            if line.startswith("FOMOAPI_KEY="):
-                v = line.split("=", 1)[1].strip()
-                if v:
-                    return v
-    raise RuntimeError("FOMOAPI_KEY not configured")
+    raise RuntimeError(
+        "FOMOAPI_KEY not configured — set it in .env or the dashboard "
+        "Settings page (API keys)")
 
 
 def _now() -> float:

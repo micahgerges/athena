@@ -39,19 +39,13 @@ CACHE_TTL = {
 
 
 def _key() -> str:
-    v = os.environ.get("LSE_API_KEY", "")
+    from . import keys as keys_mod
+    v = keys_mod.key("LSE_API_KEY")
     if v:
         return v
-    p = pathlib.Path("/app/.env")
-    if p.exists():
-        for line in p.read_text().splitlines():
-            if line.startswith("LSE_API_KEY="):
-                v = line.split("=", 1)[1].strip()
-                if v:
-                    return v
     raise RuntimeError(
         "LSE_API_KEY not configured — free key from "
-        "londonstrategicedge.com → root .env (same pattern as HELIUS/FOMOAPI)")
+        "londonstrategicedge.com → root .env or the dashboard Settings page")
 
 
 def _client():
