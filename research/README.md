@@ -27,6 +27,7 @@ docker compose exec athena python -m athena_research ledger --tail 20
 docker compose exec athena python -m athena_research scout   # the hunter: SCOUT → RESEARCH → ASSESS
 docker compose exec athena python -m athena_research outcomes --hours 48 --report  # grade the judge
 docker compose exec athena python -m athena_research decision    # train the decision model (policy → P(action))
+docker compose exec athena python -m athena_research lse --check # LSE Data key/plan sanity (RWA + regime data)
 ```
 
 ## Scout & social layer (`agent.py`, `social.py`)

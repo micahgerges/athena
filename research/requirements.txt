@@ -18,6 +18,9 @@ einops>=0.7
 # on this box; ONNX Runtime is the fix). Weights download on first use
 # into HF_HOME (data volume, persisted).
 laya[onnx]>=0.3
+# LSE Data — London Strategic Edge client (MIT): equities/FX/options/macro
+# for RWA underlyings + regime features. Key: LSE_API_KEY in root .env.
+lse-data>=3.0
 # Amazon's package is `chronos-forecasting` (import name stays `chronos`);
 # the bare `chronos` on PyPI is an unrelated relic capped at 0.3.
 chronos-forecasting>=1.3

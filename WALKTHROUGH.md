@@ -204,6 +204,9 @@ hours — §9).
 | `readiness.py` | DESIGN §7 gates G1–G5 → READY / NOT READY | thresholds hard-coded; the agent cannot move its graduation bar |
 | `reflect.py` | nightly LLM pass: post-mortem + rules + hypotheses | reads-only; hypotheses are `proposed`, never auto-tested |
 | `decision.py` | **decision model**: trained policy state → P(action-worthwhile) (LightGBM + isotonic calibration) | utility labels (net > 30bps), registered τ=0.62, temporal split, no-lookahead proven in selftest — the System-1 layer; LLM stays System 2 |
+| `decision_layer.py` | **Laya** (open System-1 model, ONNX local) + mimo world-read hybrid: typed questions → verdicts, code fences | shadow mode first; confidence floor; hard world flags veto |
+| `shadow.py` | shadow exit votes for every open position (journal-only) | same process as the hunt — one model load covers both shadows |
+| `lse.py` | LSE Data: regime features (macro + calendar), RWA equity candles → data plane, crypto crosschecks | free 50GB plan, TTL-cached, no redistribution (gitignored) |
 | `copy.py` | FomoTop scorecard (trust prior) + memecoin mirror replay | keyless; honors KILL/pause; demo-labeled runs never count as evidence |
 | `safety.py` | TokenSafety checklist (DexScreener + RugCheck + pump) | critical rule with no data = no trade (fails closed) |
 | `agent.py` | the Scout: trending → safety → mimo assess → `candidates.jsonl` | fences: only SAFE dossiers reach the LLM; it judges, the gate sizes |

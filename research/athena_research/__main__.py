@@ -740,6 +740,46 @@ def cmd_selftest(args) -> int:
           chase.get("verdict") == "watch" and chase.get("size_mult") == 0.0
           and chase.get("world", {}).get("crowd") == "chasing", str(chase))
 
+    # 27) LSE integration: pure feature math + cache + key (no network)
+    from . import lse as lse_mod
+
+    check("lse row parsing tolerant of key drift",
+          lse_mod._row_date({"date": "2026-01-02"}) == "2026-01-02"
+          and lse_mod._row_value({"value": "1.5"}) == 1.5
+          and lse_mod._row_value({"foo": 1}) is None)
+    feats = lse_mod.build_regime_features(
+        {"US10Y": [{"date": "2026-01-01", "value": 4.0},
+                   {"date": "2026-01-05", "value": 4.2}]},
+        [{"date": "2026-01-10"}],
+        ["2026-01-01", "2026-01-03", "2026-01-10"])
+    check("lse regime ffill + event proximity",
+          feats[1]["US10Y"] == 4.0 and feats[2]["US10Y"] == 4.2
+          and feats[0]["days_to_event"] == 9 and feats[2]["event_today"] == 1,
+          str(feats))
+    d = lse_mod.crosscheck_diff([100.0, 100.0], [100.0, 101.0])
+    check("lse crosscheck deviation math",
+          d["n"] == 2 and abs(d["mean_pct"] - 0.495) < 0.01, str(d))
+    check("lse crosscheck empty safe",
+          lse_mod.crosscheck_diff([], []) == {"n": 0})
+    check("lse timeframe map",
+          lse_mod._tf_minutes("4h") == 240 and lse_mod._tf_minutes("1d") == 1440)
+    os.environ["LSE_API_KEY"] = "lse_test_x"
+    try:
+        check("lse key from env", lse_mod._key() == "lse_test_x")
+    finally:
+        del os.environ["LSE_API_KEY"]
+    with tempfile.TemporaryDirectory() as td:
+        calls: list = []
+
+        def builder():
+            calls.append(1)
+            return {"x": len(calls)}
+
+        r1 = lse_mod._cached("t", builder, root=pathlib.Path(td), ttl=9999)
+        r2 = lse_mod._cached("t", builder, root=pathlib.Path(td), ttl=9999)
+        check("lse cache ttl prevents refetch",
+              r1 == r2 and len(calls) == 1, str(calls))
+
     if failures:
         print(f"selftest: {len(failures)} FAILED ({failures})")
         return 1
@@ -894,6 +934,24 @@ def cmd_decide(args) -> int:
     return decision_layer.run_smoke()
 
 
+def cmd_lse(args) -> int:
+    """LSE Data: regime features, RWA equity data, crypto crosschecks."""
+    from . import lse
+
+    try:
+        if args.regime:
+            return lse.regime(since=args.since)
+        if args.crosscheck:
+            return lse.crosscheck(args.crosscheck)
+        if args.equity:
+            return lse.equity(args.equity, timeframe=args.timeframe,
+                              since=args.since, until=args.until)
+        return lse.check()
+    except RuntimeError as e:   # missing key → clean instruction, no traceback
+        print(f"lse: {e}")
+        return 1
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="athena_research", description="Athena research + scout")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -961,6 +1019,18 @@ def main(argv=None) -> int:
     sub.add_parser("decide",
                    help="run Laya (open System-1 decision model) on the newest real dossier")
 
+    p = sub.add_parser("lse", help="LSE Data: regime features, RWA equity data, crosschecks")
+    p.add_argument("--check", action="store_true", help="key + plan + sample candles")
+    p.add_argument("--regime", action="store_true",
+                   help="macro + economic-calendar features → parquet")
+    p.add_argument("--crosscheck", nargs="?", const="BTC/USD", default=None,
+                   metavar="PAIR", help="LSE vs our Binance bars (default BTC/USD)")
+    p.add_argument("--equity", default=None, metavar="SYMBOL",
+                   help="underlying equity candles → data plane (RWA lane)")
+    p.add_argument("--timeframe", default="1h")
+    p.add_argument("--since", default="2026-01-01")
+    p.add_argument("--until", default=None)
+
     p = sub.add_parser("copy", help="FomoTop leaderboard → trader trust scorecard (keyless)")
     p.add_argument("--show", type=int, default=15, help="rows to print")
     p.add_argument("--mirror", action="store_true", help="replay copy signals (offline sim)")
@@ -977,7 +1047,8 @@ def main(argv=None) -> int:
            "readiness": cmd_readiness, "pbo": cmd_pbo,
            "analyze": cmd_analyze, "copy": cmd_copy,
            "scout": cmd_scout, "outcomes": cmd_outcomes,
-           "decision": cmd_decision, "decide": cmd_decide}[args.cmd](args)
+           "decision": cmd_decision, "decide": cmd_decide,
+           "lse": cmd_lse}[args.cmd](args)
     return ret if isinstance(ret, int) else 0
 
 
