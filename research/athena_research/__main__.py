@@ -849,6 +849,37 @@ def cmd_selftest(args) -> int:
           dl.combine(L_take, {"verdict": "watch", "conviction": 55,
                               "size_mult": 0.4})["verdict"] == "watch")
 
+    # 29) shadow exit outcomes: vote-time anchor → forward return (pure db)
+    import sqlite3 as _sq
+
+    with tempfile.TemporaryDirectory() as td:
+        tdp = pathlib.Path(td)
+        (tdp / "copy").mkdir()
+        now_ts = int(time.time())
+        (tdp / "copy" / "shadow_exits.jsonl").write_text(
+            _json.dumps({"ts_unix": now_ts, "cfg_id": "meme-X", "pair": "P",
+                         "now_px": 100.0, "call": "exit", "confidence": 0.6}) + "\n"
+            + _json.dumps({"ts_unix": now_ts, "cfg_id": "meme-Y", "pair": "P",
+                           "now_px": 100.0, "call": "hold",
+                           "confidence": 0.7}) + "\n")
+        conn = _sq.connect(tdp / "bars.db")
+        conn.execute("CREATE TABLE bars (pair TEXT, interval INT, time INT, "
+                     "open REAL, high REAL, low REAL, close REAL, volume REAL)")
+        conn.execute("INSERT INTO bars VALUES ('P', 60, 1000, 90, 95, 85, 110, 1)")
+        conn.commit()
+        conn.close()
+        recs = oc.shadow_exit_outcomes(tdp, hours=24)
+        check("shadow exit outcome join",
+              len(recs) == 2 and all(r["ret_pct"] == 10.0 for r in recs)
+              and {r["call"] for r in recs} == {"exit", "hold"}, str(recs))
+        line = oc.format_exit_outcomes(recs)
+        check("shadow exit outcome line",
+              "EXIT votes" in line and "10.0%" in line and "HOLD" in line,
+              line)
+        check("shadow exit outcomes empty safe",
+              oc.format_exit_outcomes([])
+              == "shadow exit outcomes: no priced votes yet")
+
     if failures:
         print(f"selftest: {len(failures)} FAILED ({failures})")
         return 1

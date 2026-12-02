@@ -193,6 +193,9 @@ def run(hours: float = 24.0, report: bool = False,
     exit_votes = shadow_exit_votes(data_dir)
     if srecs or exit_votes:
         shadow_line = format_shadow(srecs, exit_votes)
+        exit_recs = shadow_exit_outcomes(data_dir)
+        if exit_recs:
+            shadow_line += " · " + format_exit_outcomes(exit_recs)
         print(shadow_line)
         # register the head-to-head as a trial (roster + reflection see it)
         try:
@@ -287,6 +290,80 @@ def shadow_exit_votes(data_dir: pathlib.Path) -> dict:
             c = str(r.get("call", "?")).upper()
             votes[c] = votes.get(c, 0) + 1
     return votes
+
+
+def _close(conn, pair: str) -> float | None:
+    try:
+        row = conn.execute(
+            "SELECT close FROM bars WHERE pair=? AND interval=60 "
+            "ORDER BY time DESC LIMIT 1", (pair,)).fetchone()
+        return float(row[0]) if row else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def shadow_exit_outcomes(data_dir: pathlib.Path,
+                         hours: float = 24.0) -> list[dict]:
+    """What happened AFTER each advisory vote: forward return from the
+    vote-time price (recorded) to the newest bar close. If EXIT votes
+    precede falling prices, the voter was right — that is the grade."""
+    import sqlite3
+
+    path = data_dir / "copy" / "shadow_exits.jsonl"
+    if not path.exists():
+        return []
+    cutoff = time.time() - hours * 3600
+    try:
+        conn = sqlite3.connect(
+            f"file:{data_dir / 'bars.db'}?mode=ro", uri=True)
+    except Exception:  # noqa: BLE001
+        return []
+    closes: dict = {}
+    out: list[dict] = []
+    for line in path.read_text().splitlines():
+        try:
+            r = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if (r.get("ts_unix") or 0) < cutoff:
+            continue
+        if r.get("error") or r.get("ret_pct") is not None:
+            continue
+        vote_px = float(r.get("now_px") or 0)
+        pair = r.get("pair") or ""
+        if vote_px <= 0 or not pair:
+            continue
+        if pair not in closes:
+            closes[pair] = _close(conn, pair)
+        latest = closes[pair]
+        if not latest:
+            continue
+        out.append({
+            "cfg_id": r.get("cfg_id"),
+            "call": str(r.get("call", "?")).lower(),
+            "confidence": r.get("confidence"),
+            "ret_pct": round((latest / vote_px - 1.0) * 100.0, 2),
+        })
+    conn.close()
+    return out
+
+
+def format_exit_outcomes(recs: list[dict]) -> str:
+    def mean(xs: list) -> float:
+        return sum(xs) / len(xs)
+
+    ex = [r["ret_pct"] for r in recs if r["call"] == "exit"
+          and r["ret_pct"] is not None]
+    hd = [r["ret_pct"] for r in recs if r["call"] == "hold"
+          and r["ret_pct"] is not None]
+    bits = []
+    if ex:
+        bits.append(f"EXIT votes: price after {mean(ex):+.1f}% (n={len(ex)})")
+    if hd:
+        bits.append(f"HOLD votes: price after {mean(hd):+.1f}% (n={len(hd)})")
+    if not bits:
+        return "shadow exit outcomes: no priced votes yet"
+    return "shadow exit outcomes → " + " · ".join(bits)
 
 
 def _prior(path: pathlib.Path) -> list[dict]:

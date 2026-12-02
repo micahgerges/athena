@@ -924,6 +924,19 @@ async fn run_heartbeat(app: Arc<App>, interval: u64) {
             for ev in paper::process_takes(&a.data_dir, &pf) {
                 println!("[exec] {ev}");
                 let _ = ctx.journal.append("exec", "bridge", &json!({ "event": ev }));
+                // a FRESH take = the hunt found something → text the owner
+                // (kind "trade": quiet hours + cooldown apply, like fills)
+                if ev.starts_with("exec_take") {
+                    let ncfg = notify::NotifyConfig::load(
+                        &a.config_dir.join("notifications.yaml"),
+                    );
+                    let msg = format!("HUNT: {ev}");
+                    std::thread::spawn(move || {
+                        if let Err(e) = notify::send(&ncfg, "trade", &msg) {
+                            eprintln!("[exec] notify skipped: {e}");
+                        }
+                    });
+                }
             }
             for ev in paper::refresh_meme_bars(&a.data_dir) {
                 println!("[exec] {ev}");

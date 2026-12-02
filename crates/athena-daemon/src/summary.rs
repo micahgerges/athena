@@ -74,15 +74,28 @@ pub fn build(config_dir: &Path, data_dir: &Path, today: &str) -> String {
     let eq = ps["equity"].as_f64().unwrap_or(0.0);
     let start = ps["equity_start"].as_f64().unwrap_or(0.0);
     let dpnl = ps["daily_pnl"].as_f64().unwrap_or(0.0);
+    let day_change = ps["day_change"].as_f64().unwrap_or(0.0);
+    let meme_open = ps["open"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter(|o| o["cfg_id"].as_str().unwrap_or("").starts_with("meme-"))
+                .count()
+        })
+        .unwrap_or(0);
     let kill = KillSwitch::new(data_dir).tripped();
     let paused = RiskState::load(&data_dir.join("state.json"))
         .map(|s| s.paused)
         .unwrap_or(false);
+    let (sv_exit, sv_hold) = shadow_exit_tally(data_dir);
 
     vec![
         format!("ATHENA daily — {today}"),
         format!(
-            "paper: eq {eq:.2} (start {start:.2}) · daily pnl {dpnl:+.2} · open {open} · recent closed {closed}"
+            "paper: eq {eq:.2} (start {start:.2}) · daily pnl {dpnl:+.2} · today {day_change:+.2} · open {open} ({meme_open} meme) · recent closed {closed}"
+        ),
+        format!(
+            "shadow: {sv_exit} exit / {sv_hold} hold votes (advisory, Laya)"
         ),
         newest_readiness_line(data_dir),
         format!(
@@ -93,6 +106,26 @@ pub fn build(config_dir: &Path, data_dir: &Path, today: &str) -> String {
         ),
     ]
     .join("\n")
+}
+
+/// Tally of journal'd shadow exit votes for the daily digest.
+fn shadow_exit_tally(data_dir: &Path) -> (usize, usize) {
+    let path = data_dir.join("copy").join("shadow_exits.jsonl");
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return (0, 0);
+    };
+    let mut exit = 0usize;
+    let mut hold = 0usize;
+    for l in raw.lines() {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(l) {
+            match v.get("call").and_then(|c| c.as_str()) {
+                Some("exit") => exit += 1,
+                Some("hold") => hold += 1,
+                _ => {}
+            }
+        }
+    }
+    (exit, hold)
 }
 
 /// Called from the heartbeat. Returns true when a send actually happened.

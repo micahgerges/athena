@@ -234,6 +234,47 @@ pub fn build_context(config_dir: &Path, data_dir: &Path) -> String {
         parts.push(format!("TRIAL LEDGER:\n{}", lines.join("\n")));
     }
 
+    // the hunt: latest candidate verdicts (mimo + Laya shadow + ensemble)
+    if let Ok(raw) = fs::read_to_string(data_dir.join("copy").join("candidates.jsonl")) {
+        let mut seen = std::collections::HashSet::new();
+        let mut lines = vec!["HUNT (latest verdicts, newest first):".to_string()];
+        for l in raw.lines().rev() {
+            if lines.len() >= 9 {
+                break;
+            }
+            let Ok(v) = serde_json::from_str::<Value>(l) else {
+                continue;
+            };
+            let status = v["status"].as_str().unwrap_or("");
+            if !status.starts_with("assessed_") {
+                continue;
+            }
+            let mint = v["mint"].as_str().unwrap_or("");
+            if mint.is_empty() || !seen.insert(mint.to_string()) {
+                continue;
+            }
+            let reason = v["assessment"]["reasons"][0]
+                .as_str()
+                .unwrap_or("")
+                .chars()
+                .take(90)
+                .collect::<String>();
+            lines.push(format!(
+                "- {} → {} (conv {} ×{}) · shadow {} · ens {} — {}",
+                v["symbol"].as_str().unwrap_or("?"),
+                status.trim_start_matches("assessed_"),
+                v["assessment"]["conviction"].as_i64().unwrap_or(0),
+                v["assessment"]["size_mult"].as_f64().unwrap_or(0.0),
+                v["shadow_assessment"]["verdict"].as_str().unwrap_or("-"),
+                v["ensemble_verdict"]["verdict"].as_str().unwrap_or("-"),
+                reason
+            ));
+        }
+        if lines.len() > 1 {
+            parts.push(lines.join("\n"));
+        }
+    }
+
     // distilled rules + hypotheses
     if let Ok(raw) = fs::read_to_string(data_dir.join("memory/rules.json")) {
         if let Ok(rules) = serde_json::from_str::<Vec<Value>>(&raw) {
