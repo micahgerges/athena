@@ -251,14 +251,8 @@ fn tick(app: &App, id: &str) -> (JobState, String) {
                         "targets: [{listed}] · {n} sources · {}",
                         scout::schedule_note(&app.config_dir, &app.data_dir)
                     );
-                    if let Ok(last) = fs::read_to_string(app.data_dir.join("scout_last.txt")) {
-                        let l = last.trim();
-                        let l = l.strip_prefix("SCOUT ").unwrap_or(l);
-                        if !l.is_empty() {
-                            let cut: String = l.chars().take(140).collect();
-                            detail.push_str(&format!(" · {cut}{}",
-                                if l.chars().count() > 140 { "…" } else { "" }));
-                        }
+                    if let Some(lp) = v2::last_pass(app) {
+                        detail.push_str(&format!(" · {lp}"));
                     }
                     let m = mirror_judgments(app);
                     if !m.is_empty() {

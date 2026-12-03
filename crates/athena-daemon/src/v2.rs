@@ -86,6 +86,138 @@ pub async fn put_sources(
     Ok(Json(reg))
 }
 
+// ------------------------------------------------------------------ scout
+
+/// The hunter's last pass summary (scout_last.txt → stripped/truncated),
+/// shared by the scout job detail and `/api/scout`.
+pub(crate) fn last_pass(app: &App) -> Option<String> {
+    let raw = fs::read_to_string(app.data_dir.join("scout_last.txt")).ok()?;
+    let l = raw.trim();
+    let l = l.strip_prefix("SCOUT ").unwrap_or(l);
+    if l.is_empty() {
+        return None;
+    }
+    let cut: String = l.chars().take(140).collect();
+    Some(if l.chars().count() > 140 {
+        format!("{cut}…")
+    } else {
+        cut.to_string()
+    })
+}
+
+#[derive(serde::Deserialize)]
+pub struct ScoutQuery {
+    #[serde(default)]
+    page: Option<u64>,
+    #[serde(default)]
+    size: Option<u64>,
+    #[serde(default)]
+    q: Option<String>,
+    /// take | watch | reject | safety (empty = all)
+    #[serde(default)]
+    group: Option<String>,
+}
+
+/// The full hunter journal — every row, newest first, paginated and
+/// searchable (owner: "split it into pages since theres thousands and
+/// make it searchable"). Same table format the Hunter tab always had.
+pub async fn get_scout(
+    State(app): State<Arc<App>>,
+    Query(q): Query<ScoutQuery>,
+) -> ApiResult<serde_json::Value> {
+    let raw = fs::read_to_string(app.data_dir.join("copy/candidates.jsonl")).unwrap_or_default();
+    let mut counts = [0u64; 4]; // take, watch, reject, safety
+    let mut rows: Vec<serde_json::Value> = Vec::new();
+    let needle = q.q.as_deref().unwrap_or("").trim().to_lowercase();
+    let group = q.group.as_deref().unwrap_or("");
+
+    for line in raw.lines().filter(|l| !l.trim().is_empty()) {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let status = v.get("status").and_then(|s| s.as_str()).unwrap_or("");
+        if status.is_empty() {
+            continue;
+        }
+        match status {
+            "assessed_take" => counts[0] += 1,
+            "assessed_watch" => counts[1] += 1,
+            "assessed_reject" => counts[2] += 1,
+            s if s.starts_with("safety_") => counts[3] += 1,
+            _ => {}
+        }
+        let in_group = match group {
+            "take" => status == "assessed_take",
+            "watch" => status == "assessed_watch",
+            "reject" => status == "assessed_reject",
+            "safety" => status.starts_with("safety_"),
+            _ => true,
+        };
+        if !in_group {
+            continue;
+        }
+        if !needle.is_empty() {
+            let mut hay = String::new();
+            for k in ["symbol", "name", "mint", "status"] {
+                if let Some(s) = v.get(k).and_then(|x| x.as_str()) {
+                    hay.push_str(&s.to_lowercase());
+                    hay.push(' ');
+                }
+            }
+            if let Some(arr) = v.pointer("/assessment/reasons").and_then(|r| r.as_array()) {
+                for r in arr {
+                    if let Some(s) = r.as_str() {
+                        hay.push_str(&s.to_lowercase());
+                        hay.push(' ');
+                    }
+                }
+            }
+            if !hay.contains(&needle) {
+                continue;
+            }
+        }
+        rows.push(v);
+    }
+
+    rows.sort_by_key(|v| {
+        std::cmp::Reverse(v.get("ts_unix").and_then(|t| t.as_i64()).unwrap_or(0))
+    });
+
+    let size = q.size.unwrap_or(50).clamp(1, 500);
+    let total = rows.len() as u64;
+    let pages = total.max(1).div_ceil(size);
+    let page = q.page.unwrap_or(1).clamp(1, pages);
+    let start = (((page - 1) * size) as usize).min(rows.len());
+    let end = (start + size as usize).min(rows.len());
+
+    let slim: Vec<serde_json::Value> = rows[start..end]
+        .iter()
+        .map(|v| {
+            json!({
+                "ts": v.get("ts_unix"),
+                "symbol": v.get("symbol").and_then(|x| x.as_str()).unwrap_or("?"),
+                "mint": v.get("mint").and_then(|x| x.as_str()).unwrap_or(""),
+                "status": v.get("status").and_then(|x| x.as_str()).unwrap_or(""),
+                "verdict": v.pointer("/assessment/verdict"),
+                "conviction": v.pointer("/assessment/conviction"),
+                "size_mult": v.pointer("/assessment/size_mult"),
+                "reasons": v.pointer("/assessment/reasons").cloned().unwrap_or(json!([])),
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({
+        "counts": {
+            "take": counts[0], "watch": counts[1],
+            "reject": counts[2], "safety": counts[3],
+        },
+        "total": total, "page": page, "size": size, "pages": pages,
+        "rows": slim,
+        "schedule": scout::schedule_note(&app.config_dir, &app.data_dir),
+        "last_pass": last_pass(&app),
+    })))
+}
+
 // ----------------------------------------------------------------- models
 
 pub async fn get_models(State(app): State<Arc<App>>) -> ApiResult<ModelAssignments> {
@@ -302,6 +434,88 @@ mod tests {
         .await
         .unwrap();
         assert!(other.is_empty());
+    }
+
+    fn write_journal(app: &App) {
+        fs::create_dir_all(app.data_dir.join("copy")).unwrap();
+        let rows = [
+            r#"{"status":"assessed_take","mint":"M1","symbol":"AAA","ts_unix":100,"assessment":{"verdict":"take","conviction":7,"size_mult":1.2,"reasons":["solid volume"]}}"#,
+            r#"{"status":"assessed_watch","mint":"M2","symbol":"BBB","ts_unix":200,"assessment":{"verdict":"watch","conviction":4,"size_mult":0.8,"reasons":["thin liquidity"]}}"#,
+            r#"{"status":"safety_fail","mint":"M3","symbol":"CCC","ts_unix":300}"#,
+            r#"{"status":"assessed_reject","mint":"M4","symbol":"DDD","ts_unix":400,"assessment":{"verdict":"reject","conviction":2,"size_mult":0,"reasons":["no edge"]}}"#,
+            "{not json", // corrupt line: skipped, never fatal
+        ];
+        fs::write(
+            app.data_dir.join("copy/candidates.jsonl"),
+            format!("{}\n", rows.join("\n")),
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn scout_endpoint_counts_sorts_pages_and_searches() {
+        let app = test_app("scoutapi");
+        write_journal(&app);
+        let q = |page: Option<u64>, size: Option<u64>, q: Option<&str>, group: Option<&str>| ScoutQuery {
+            page,
+            size,
+            q: q.map(str::to_string),
+            group: group.map(str::to_string),
+        };
+
+        // full listing: global counts, newest first, schedule present
+        let Json(s) = get_scout(State(app.clone()), Query(q(None, None, None, None)))
+            .await
+            .unwrap();
+        assert_eq!(s["counts"]["take"], 1);
+        assert_eq!(s["counts"]["watch"], 1);
+        assert_eq!(s["counts"]["reject"], 1);
+        assert_eq!(s["counts"]["safety"], 1);
+        assert_eq!(s["total"], 4);
+        assert_eq!(s["rows"][0]["symbol"], "DDD"); // ts400 newest first
+        assert_eq!(s["schedule"], "no agent.yaml");
+        assert!(s["last_pass"].is_null());
+
+        // pagination: size2 → pages of2, newest page first, end clamps
+        let Json(p1) = get_scout(State(app.clone()), Query(q(Some(1), Some(2), None, None)))
+            .await
+            .unwrap();
+        assert_eq!(p1["rows"].as_array().unwrap().len(), 2);
+        assert_eq!(p1["rows"][0]["symbol"], "DDD");
+        assert_eq!(p1["pages"], 2);
+        let Json(p2) = get_scout(State(app.clone()), Query(q(Some(2), Some(2), None, None)))
+            .await
+            .unwrap();
+        assert_eq!(p2["rows"][1]["symbol"], "AAA");
+        let Json(p9) = get_scout(State(app.clone()), Query(q(Some(9), Some(2), None, None)))
+            .await
+            .unwrap();
+        assert_eq!(p9["page"], 2);
+
+        // group filter
+        let Json(take) = get_scout(State(app.clone()), Query(q(None, None, None, Some("take"))))
+            .await
+            .unwrap();
+        assert_eq!(take["total"], 1);
+        assert_eq!(take["rows"][0]["symbol"], "AAA");
+
+        // search: symbol (case-insensitive) and assessment reasons
+        let Json(by_sym) = get_scout(State(app.clone()), Query(q(None, None, Some("ddd"), None)))
+            .await
+            .unwrap();
+        assert_eq!(by_sym["total"], 1);
+        let Json(by_why) = get_scout(State(app.clone()), Query(q(None, None, Some("liquidity"), None)))
+            .await
+            .unwrap();
+        assert_eq!(by_why["total"], 1);
+        assert_eq!(by_why["rows"][0]["symbol"], "BBB");
+
+        // no match: empty rows, counts stay global
+        let Json(none) = get_scout(State(app.clone()), Query(q(None, None, Some("zzzz"), None)))
+            .await
+            .unwrap();
+        assert_eq!(none["total"], 0);
+        assert_eq!(none["counts"]["take"], 1);
     }
 
     #[tokio::test]

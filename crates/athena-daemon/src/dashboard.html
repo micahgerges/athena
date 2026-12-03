@@ -348,6 +348,15 @@
   .jt-row input.budget { width: 92px; }
   .job-card .hbtn { margin-top: 8px; }
   .switch-row .sw { cursor: pointer; }
+  /* scout view: job slot, search, pager */
+  .job-slot { display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+    font-size: 12.5px; padding: 7px 10px; border: 1px solid var(--line);
+    border-radius: 10px; margin-bottom: 8px; background: var(--panel, var(--bg)); }
+  .job-slot .dim { flex: 1; min-width: 160px; }
+  #scoutQ { flex: 1; min-width: 180px; background: var(--bg);
+    border: 1px solid var(--line); color: var(--txt); border-radius: 8px;
+    padding: 6px 10px; font-size: 12.5px; }
+  #scoutPager { justify-content: center; }
   .sd-rules { margin: 6px 0 10px; padding-left: 18px; }
   .sd-rules li { font-size: 13px; line-height: 1.6; color: var(--txt);
     margin-bottom: 5px; }
@@ -601,8 +610,7 @@ try {
     <button class="rail-btn" id="sideHide" title="Hide sidebar">«</button>
   </div>
   <a class="nav-item" data-view="trading">Trading</a>
-  <a class="nav-item" data-view="hunter">Hunter</a>
-  <a class="nav-item" data-view="jobs">Jobs</a>
+  <a class="nav-item" data-view="hunter">Scout</a>
   <a class="nav-item" data-view="strategies">Strategies</a>
   <a class="nav-item" data-view="models">Models</a>
   <a class="nav-item" data-view="intel">Intel</a>
@@ -727,43 +735,33 @@ try {
     <tbody id="paperRows"><tr><td colspan="10" class="ts">loading…</td></tr></tbody>
   </table>
   <div class="grid" id="paperStats" style="margin-top:8px"><div class="card"><div class="v">–</div></div></div>
-  </section>
-
-  <section class="view" id="view-hunter" data-title="Hunter">
-  <div class="grid" id="hunterCards"><div class="card"><div class="v">–</div></div></div>
-  <table style="margin-top:8px">
-    <thead><tr><th>age</th><th>coin</th><th>verdict</th><th>conviction</th><th>size×</th><th>why</th></tr></thead>
-    <tbody id="hunterRows"><tr><td colspan="6" class="ts">loading…</td></tr></tbody>
-  </table>
-  </section>
-
-  <section class="view" id="view-jobs" data-title="Jobs &amp; pipeline">
-  <div class="grid" id="jobCards"><div class="card"><div class="v">–</div></div></div>
   <div class="ls-head">What we trade <span class="dim" style="font-weight:400">· toggles are live — scout only searches what's on</span></div>
   <div id="catPanel"><div class="ts">loading…</div></div>
-  <div class="ls-head">Scout sources <span class="dim" style="font-weight:400">· all equal — an LLM judges the data, not the rank</span></div>
-  <div id="srcPanel"><div class="ts">loading…</div></div>
-  <div class="ls-head">Candidate queue</div>
-  <table>
-    <thead><tr><th>found</th><th>symbol</th><th>category</th><th>state</th><th>sources</th><th>summary</th></tr></thead>
-    <tbody id="candRows"><tr><td colspan="6" class="ts">loading…</td></tr></tbody>
-  </table>
-  <div class="ls-head">Trash <span class="dim" style="font-weight:400">· every reasoned rejection — kept for the self-improvement loop</span></div>
-  <div class="controls" id="trashChips" style="margin-bottom:8px">
-    <span class="chip click active" data-kind="">All</span>
-    <span class="chip click" data-kind="Strategy">Strategies</span>
-    <span class="chip click" data-kind="Trade">Trades</span>
-    <span class="chip click" data-kind="Idea">Ideas</span>
-    <span class="chip click" data-kind="Fix">Fixes</span>
-    <span class="chip click" data-kind="Candidate">Candidates</span>
+  <div id="jobSlot-trade" class="job-slot">–</div>
+  </section>
+
+  <section class="view" id="view-hunter" data-title="Scout">
+  <div id="jobSlot-scout" class="job-slot">–</div>
+  <div class="grid" id="hunterCards"><div class="card"><div class="v">–</div></div></div>
+  <div class="controls" id="scoutBar" style="margin:8px 0">
+    <input id="scoutQ" maxlength="120" placeholder="search coin, mint, why…">
+    <span class="chip click active" data-group="">All</span>
+    <span class="chip click" data-group="take">Takes</span>
+    <span class="chip click" data-group="watch">Watches</span>
+    <span class="chip click" data-group="reject">Rejects</span>
+    <span class="chip click" data-group="safety">Safety vetoes</span>
   </div>
   <table>
-    <thead><tr><th>kind</th><th>subject</th><th>why</th><th>decided by</th><th>when</th></tr></thead>
-    <tbody id="trashRows"><tr><td colspan="5" class="ts">loading…</td></tr></tbody>
+    <thead><tr><th>age</th><th>coin</th><th>verdict</th><th>conviction</th><th>size×</th><th>why</th></tr></thead>
+    <tbody id="scoutRows"><tr><td colspan="6" class="ts">loading…</td></tr></tbody>
   </table>
+  <div class="controls" id="scoutPager" style="margin-top:8px"></div>
+  <div class="ls-head">Scout sources <span class="dim" style="font-weight:400">· all equal — an LLM judges the data, not the rank</span></div>
+  <div id="srcPanel"><div class="ts">loading…</div></div>
   </section>
 
   <section class="view" id="view-strategies" data-title="Strategies">
+  <div id="jobSlot-strategies" class="job-slot">–</div>
   <div class="strat-grid" id="stratCatalog"></div>
   <div class="ls-head" id="libHead">Library</div>
   <div class="controls" style="margin-bottom:10px" id="stratBar">
@@ -789,6 +787,20 @@ try {
     <div class="se-mark">Your strategies live here</div>
     <div class="dim">Press New to paste a reel or a study — tag it, review it any time.</div>
   </div>
+  <div id="jobSlot-trash" class="job-slot">–</div>
+  <div class="ls-head">Trash <span class="dim" style="font-weight:400">· every reasoned rejection — kept for the self-improvement loop</span></div>
+  <div class="controls" id="trashChips" style="margin-bottom:8px">
+    <span class="chip click active" data-kind="">All</span>
+    <span class="chip click" data-kind="Strategy">Strategies</span>
+    <span class="chip click" data-kind="Trade">Trades</span>
+    <span class="chip click" data-kind="Idea">Ideas</span>
+    <span class="chip click" data-kind="Fix">Fixes</span>
+    <span class="chip click" data-kind="Candidate">Candidates</span>
+  </div>
+  <table>
+    <thead><tr><th>kind</th><th>subject</th><th>why</th><th>decided by</th><th>when</th></tr></thead>
+    <tbody id="trashRows"><tr><td colspan="5" class="ts">loading…</td></tr></tbody>
+  </table>
   </section>
 
   <section class="view" id="view-intel" data-title="Copy pipeline">
@@ -2227,33 +2239,86 @@ async function loadCopy() {
   } catch (e) { console.error('copy', e); }
 }
 
-async function loadHunter() {
+// ---------- Scout view: the full hunter journal — live, paged, searchable
+let scoutPage = 1, scoutSize = 50, scoutQ = '', scoutGroup = '', scoutDebounce = null;
+
+async function loadScout() {
   try {
-    const h = await api('/api/hunter');
-    const c = h.counts || {}, n = k => c[k] || 0;
-    hunterCounts = c;
+    const p = new URLSearchParams({ page: scoutPage, size: scoutSize });
+    if (scoutQ) p.set('q', scoutQ);
+    if (scoutGroup) p.set('group', scoutGroup);
+    const s = await api('/api/scout?' + p.toString());
+    const c = s.counts || {}, n = k => c[k] || 0;
+    // keep the processes panel fed (its key names are the v1 ones)
+    hunterCounts = { assessed_take: n('take'), assessed_watch: n('watch'),
+      assessed_reject: n('reject'), safety_fail: n('safety') };
     document.getElementById('hunterCards').innerHTML =
-      `<div class="card"><div class="k">takes</div><div class="v">${n('assessed_take')}</div><div class="s">gate-eligible</div></div>` +
-      `<div class="card"><div class="k">watch</div><div class="v">${n('assessed_watch')}</div><div class="s">keep hunting</div></div>` +
-      `<div class="card"><div class="k">reject</div><div class="v">${n('assessed_reject')}</div><div class="s">judge said no</div></div>` +
-      `<div class="card"><div class="k">safety veto</div><div class="v">${n('safety_fail')}</div><div class="s">checklist said no</div></div>`;
-    const rows = h.verdicts || [];
-    document.getElementById('hunterRows').innerHTML = rows.length
-      ? rows.map(v => {
-          const age = v.ts ? Math.max(0, Math.round((Date.now() - new Date(v.ts).getTime()) / 3600000)) : '?';
-          const why = (v.reasons || []).join(' · ').slice(0, 170);
-          const vc = v.verdict === 'take' ? 'pos' : v.verdict === 'reject' ? 'neg' : '';
-          return `<tr><td class="ts">${age}h</td><td class="kind">${v.symbol || '?'}</td>` +
-            `<td class="${vc}">${v.verdict}${v.rank ? ` <span class="ts">#${v.rank}</span>` : ''}</td>` +
-            `<td class="ts">${v.conviction ?? '–'}</td>` +
-            `<td class="ts">${v.size_mult != null ? '×' + Number(v.size_mult).toFixed(2) : '–'}</td>` +
-            `<td>${why}</td></tr>`;
-        }).join('')
-      : '<tr><td colspan="6" class="ts">no verdicts yet</td></tr>';
+      `<div class="card"><div class="k">takes</div><div class="v">${n('take')}</div><div class="s">gate-eligible</div></div>` +
+      `<div class="card"><div class="k">watch</div><div class="v">${n('watch')}</div><div class="s">keep hunting</div></div>` +
+      `<div class="card"><div class="k">reject</div><div class="v">${n('reject')}</div><div class="s">judge said no</div></div>` +
+      `<div class="card"><div class="k">safety veto</div><div class="v">${n('safety')}</div><div class="s">checklist said no</div></div>`;
+    // live strip (top bar for this view): hunt schedule + last pass
     document.getElementById('hunterMeta').textContent =
-      `${rows.length} latest verdicts · ${n('assessed_take')} takes`;
-  } catch (e) { console.error('hunter', e); }
+      [s.schedule, s.last_pass].filter(Boolean).join(' · ') || 'scout → safety → assess';
+    // same6 columns the Hunter tab always had
+    const VERDICT = { assessed_take: ['take', 'pos'], assessed_watch: ['watch', ''], assessed_reject: ['reject', 'neg'] };
+    const rows = s.rows || [];
+    document.getElementById('scoutRows').innerHTML = rows.length
+      ? rows.map(r => {
+          const age = r.ts ? Math.max(0, Math.round((Date.now() - r.ts * 1000) / 3600000)) : '?';
+          let verdict, cls;
+          if (VERDICT[r.status]) {
+            [verdict, cls] = VERDICT[r.status];
+          } else if (String(r.status).startsWith('safety_')) {
+            verdict = 'safety ' + String(r.status).slice(7); cls = 'neg';
+          } else {
+            verdict = String(r.status || '?').replace('assessed_', ''); cls = '';
+          }
+          const why = (r.reasons || []).join(' · ').slice(0, 170) || '–';
+          return `<tr><td class="ts">${age}h</td><td class="kind">${esc(r.symbol)}</td>` +
+            `<td class="${cls}">${esc(verdict)}</td>` +
+            `<td class="ts">${r.conviction ?? '–'}</td>` +
+            `<td class="ts">${r.size_mult != null ? '×' + Number(r.size_mult).toFixed(2) : '–'}</td>` +
+            `<td>${esc(why)}</td></tr>`;
+        }).join('')
+      : '<tr><td colspan="6" class="ts">nothing matches</td></tr>';
+    // pager
+    const total = s.total || 0, pg = s.page || 1, pages = s.pages || 1, sz = s.size || 50;
+    const from = total === 0 ? 0 : (pg - 1) * sz + 1;
+    const to = Math.min(total, pg * sz);
+    document.getElementById('scoutPager').innerHTML =
+      `<button class="hbtn" id="scoutPrev" ${pg <= 1 ? 'disabled' : ''}>‹ prev</button>` +
+      `<span class="dim">page ${pg} of ${pages} · showing ${from}–${to} of ${total}</span>` +
+      `<button class="hbtn" id="scoutNext" ${pg >= pages ? 'disabled' : ''}>next ›</button>` +
+      `<select id="scoutSize" style="background:var(--bg);border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:5px 8px;font-size:12px">` +
+      [50, 100, 200].map(v => `<option value="${v}" ${v === sz ? 'selected' : ''}>${v}/page</option>`).join('') +
+      `</select>`;
+  } catch (e) { console.error('scout', e); }
 }
+
+document.getElementById('scoutPager').addEventListener('click', ev => {
+  if (ev.target.id === 'scoutPrev') { scoutPage = Math.max(1, scoutPage - 1); loadScout(); }
+  if (ev.target.id === 'scoutNext') { scoutPage += 1; loadScout(); }
+});
+document.getElementById('scoutPager').addEventListener('change', ev => {
+  if (ev.target.id === 'scoutSize') {
+    scoutSize = parseInt(ev.target.value, 10) || 50; scoutPage = 1; loadScout();
+  }
+});
+document.getElementById('scoutQ').addEventListener('input', ev => {
+  clearTimeout(scoutDebounce);
+  scoutDebounce = setTimeout(() => {
+    scoutQ = ev.target.value.trim(); scoutPage = 1; loadScout();
+  }, 300);
+});
+document.getElementById('scoutBar').addEventListener('click', ev => {
+  const chip = ev.target.closest('.chip'); if (!chip) return;
+  document.querySelectorAll('#scoutBar .chip[data-group]')
+    .forEach(x => x.classList.toggle('active', x === chip));
+  scoutGroup = chip.dataset.group || '';
+  scoutPage = 1;
+  loadScout();
+});
 
 let offlineNoted = false;
 async function refresh() {
@@ -2261,7 +2326,8 @@ async function refresh() {
     const [s, ev] = await Promise.all([api('/api/status'), api('/api/events?limit=40')]);
     offlineNoted = false;
     renderStatus(s); renderFeed(ev);
-    loadRoster(); loadPaper(); loadCopy(); loadHunter(); loadStrategies(); loadJobs(); // own try/catch inside — never fails the refresh
+    loadRoster(); loadPaper(); loadCopy(); loadStrategies(); loadJobs(); // own try/catch inside — never fails the refresh
+    if (currentView === 'hunter') loadScout();   // live journal only while watched
     renderProcesses();   // uses whatever the loaders have cached (refreshes next tick)
   } catch (e) {
     const dot = document.getElementById('statusDot');
@@ -2293,7 +2359,7 @@ async function act(name) {
 // ---------- left-nav view switching (Claude-style rail) ----------
 let currentView = 'trading';
 function showView(v) {
-  const valid = ['trading', 'hunter', 'jobs', 'strategies', 'models', 'chat', 'intel', 'activity'];
+  const valid = ['trading', 'hunter', 'strategies', 'models', 'chat', 'intel', 'activity'];
   if (!valid.includes(v)) v = 'trading';
   currentView = v;
   localStorage.setItem('athena_view', v);
@@ -2314,7 +2380,9 @@ function showView(v) {
     try { if (kc) kc.resize(); } catch (e) {}
   }
   // v2 panels load on entry (config reads — not part of the5s heartbeat)
-  if (v === 'jobs') { loadCats(); loadSrcs(); loadCands(); loadTrash(); }
+  if (v === 'hunter') { loadScout(); loadSrcs(); }
+  if (v === 'trading') loadCats();
+  if (v === 'strategies') loadTrash();
   if (v === 'models') loadJudgment();
 }
 document.querySelectorAll('.nav-item').forEach(n => {
@@ -2687,7 +2755,9 @@ const JOB_LABELS = { scout: 'Scout', trade: 'Analysis / trade',
 async function loadJobs() {
   try {
     const jobs = await api('/api/jobs');
-    document.getElementById('jobCards').innerHTML = jobs.map(j => {
+    jobs.forEach(j => {
+      const slot = document.getElementById('jobSlot-' + j.id);
+      if (!slot) return; // each job shows in its own tab's slot
       const st = j.state === 'Running' ? 'running'
         : j.state === 'Error' ? 'error' : 'stopped';
       const cls = j.state === 'Running' ? 'pos'
@@ -2696,11 +2766,11 @@ async function loadJobs() {
         ? `<button class="hbtn" onclick="jobAct('${j.id}','pause')">Pause</button>`
         : `<button class="hbtn" onclick="jobAct('${j.id}','resume')">Resume</button>`;
       const when = j.last_run ? new Date(j.last_run).toLocaleTimeString() : 'not yet';
-      return `<div class="card job-card"><div class="k">${esc(JOB_LABELS[j.id] || j.id)}</div>` +
-        `<div class="v ${cls}">${st}</div>` +
-        `<div class="s">${esc(j.detail)}</div>` +
-        `<div class="ts">last tick ${when}</div>${btn}</div>`;
-    }).join('');
+      slot.innerHTML = `<b>${esc(JOB_LABELS[j.id] || j.id)}</b>` +
+        `<span class="${cls}">${st}</span>` +
+        `<span class="dim">${esc(j.detail)}</span>` +
+        `<span class="ts">tick ${when}</span>${btn}`;
+    });
   } catch (e) { console.error('jobs', e); }
 }
 
@@ -2791,26 +2861,6 @@ document.getElementById('srcPanel').addEventListener('click', ev => {
   src.enabled = !src.enabled;
   saveSrcs();
 });
-
-// ---- candidate queue ----
-async function loadCands() {
-  try {
-    const rows = await api('/api/candidates');
-    document.getElementById('candRows').innerHTML = rows.length
-      ? rows.map(c => {
-          const age = c.found_at
-            ? Math.max(0, Math.round((Date.now() - new Date(c.found_at).getTime()) / 60000)) : '?';
-          const cls = c.state === 'Qualified' ? 'pos'
-            : c.state === 'Rejected' ? 'neg' : '';
-          const cat = c.subcategory ? `${c.category}/${c.subcategory}` : c.category;
-          return `<tr><td class="ts">${age}m</td><td class="kind">${esc(c.symbol)}</td>` +
-            `<td class="ts">${esc(cat)}</td><td class="${cls}">${esc(c.state)}</td>` +
-            `<td class="ts">${esc((c.source_ids || []).join(', '))}</td>` +
-            `<td>${esc(String(c.summary || '').slice(0, 160))}</td></tr>`;
-        }).join('')
-      : '<tr><td colspan="6" class="ts">queue empty — the scout qualifies candidates here</td></tr>';
-  } catch (e) { console.error('candidates', e); }
-}
 
 // ---- trash (every reasoned rejection) ----
 async function loadTrash() {
