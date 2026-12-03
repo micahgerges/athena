@@ -308,6 +308,10 @@
   .sc-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
   .tag { font-size: 10.5px; color: var(--dim); border: 1px solid var(--line);
     border-radius: 999px; padding: 1px 8px; }
+  .tag.st-candidate { color: var(--blue); border-color: var(--blue); }
+  .tag.st-testing { color: var(--amber); border-color: var(--amber); }
+  .tag.st-proven, .tag.st-live { color: var(--green); border-color: var(--green); }
+  .st-row { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 4px; }
   .sc-date { font-size: 10.5px; color: var(--muted); }
   .strat-empty { text-align: center; padding: 80px 20px; }
   .se-mark { font-family: var(--font-serif); font-size: 19px;
@@ -944,6 +948,27 @@ let kc = null, kcBars = [], kcInd = {}, kcSub = null;
 // mint/pair → coin name ("Huss"); falls back to the raw pair for majors
 function labelFor(p) { return pairLabels[p] || p; }
 
+// insider jargon → plain English (STATE.md glossary is the full version)
+const JARGON = {
+  llm_exit: 'AI exit review',
+  signal_flip: 'trend flip exit',
+  tp: 'take profit',
+  sl: 'stop loss',
+  trail: 'trailing stop',
+  max_hold: 'time backstop',
+  time_exit: 'time exit',
+  exec: 'execution',
+  scout: 'scout pass',
+  heartbeat: 'heartbeat',
+  assess: 'judgment',
+};
+function say(s) {
+  s = String(s ?? '');
+  const k = Object.keys(JARGON).find(p =>
+    s === p || s.startsWith(p + ':') || s.startsWith(p + ' ') || s.startsWith(p + '_'));
+  return k ? JARGON[k] + s.slice(k.length) : s;
+}
+
 function initChart() {
   if (chart || !window.LightweightCharts) return;
   chart = LightweightCharts.createChart(document.getElementById('chart'), {
@@ -1320,7 +1345,7 @@ function renderPaperTable() {
       `<td class="ts">${(t.opened || '').slice(5, 16)}</td>` +
       `<td class="ts">${(t.closed || '').slice(5, 16)}</td>` +
       `<td class="${t.net < 0 ? 'neg' : 'pos'}">${num(t.net)}</td>` +
-      `<td>${(t.reason || '–')}</td>` +
+      `<td>${say(t.reason || '–')}</td>` +
       `<td>${num(t.equity_after)}</td></tr>`).join('')
       : '<tr><td colspan="9" class="ts">no closed trades match</td></tr>';
   }
@@ -1597,7 +1622,7 @@ function renderFeed(rows) {
   body.innerHTML = rows.map(r => {
     const ts = r.ts.slice(0, 19).replace('T', ' ');
     const pay = typeof r.payload === 'string' ? r.payload : JSON.stringify(r.payload);
-    return `<tr><td class="ts">${ts}</td><td class="kind">${r.kind}</td>` +
+    return `<tr><td class="ts">${ts}</td><td class="kind">${say(r.kind)}</td>` +
            `<td class="ts">${r.correlation_id}</td><td class="payload">${pay.slice(0, 160)}</td></tr>`;
   }).join('');
 }
@@ -1758,7 +1783,7 @@ async function loadPaper() {
     const st = p.trade_stats || {}, nTr = st.n || 0;
     const pf = Number(st.profit_factor || 0), exp = Number(st.expectancy || 0);
     const exitMix = Object.entries(st.exits || {})
-      .map(([k, v]) => `${k} ${v}`).join(' · ') || '–';
+      .map(([k, v]) => `${say(k)} ${v}`).join(' · ') || '–';
     document.getElementById('paperStats').innerHTML = nTr ? `
       <div class="card"><div class="k">win rate</div>
         <div class="v ${st.win_rate >= 50 ? 'pos' : 'neg'}">${Number(st.win_rate).toFixed(0)}%</div>
@@ -1858,7 +1883,7 @@ function renderStrategies() {
     <div class="strat-card" data-id="${esc(s.id)}">
       <div class="sc-title">${esc(s.title)}</div>
       <div class="sc-src">${esc(stratHost(s.url))}</div>
-      <div class="sc-tags">${(s.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>
+      <div class="sc-tags"><span class="tag st-${esc(s.status || 'idea')}">${esc(s.status || 'idea')}</span>${(s.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>
       <div class="sc-date">${esc(String(s.created || '').slice(0, 10))}</div>
     </div>`).join('');
 }
@@ -1876,6 +1901,8 @@ function showStrategy(id) {
     </div>
     <div class="sd-title">${esc(s.title)}</div>
     <div class="sc-tags">${(s.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>
+    <div class="st-row">${['idea', 'candidate', 'testing', 'proven', 'live'].map(st =>
+      `<span class="chip click${(s.status || 'idea') === st ? ' active' : ''}" data-st="${st}">${st}</span>`).join('')}</div>
     ${s.url ? `<a class="sd-url" href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url)}</a>` : ''}
     ${s.notes ? `<div class="sd-notes">${esc(s.notes)}</div>` : ''}
     <div class="sd-meta">saved ${esc(String(s.created || '').slice(0, 19).replace('T', ' '))}</div>`;
@@ -1893,6 +1920,15 @@ function showStrategy(id) {
       renderStrategies();
     } catch (e) { alert(String(e.message || e)); }
   });
+  d.querySelectorAll('.chip[data-st]').forEach(c =>
+    c.addEventListener('click', async () => {
+      try {
+        const r = await api('/api/strategies', { method: 'POST',
+          body: JSON.stringify({ id: s.id, status: c.dataset.st }) });
+        strategiesCache = r.list || [];
+        showStrategy(s.id);   // re-render detail with the new status
+      } catch (e) { alert(String(e.message || e)); }
+    }));
   renderStrategies();
 }
 
@@ -2048,6 +2084,15 @@ function showStrategyDef(key) {
     stratView = 'grid';
     renderStrategies();
   });
+  d.querySelectorAll('.chip[data-st]').forEach(c =>
+    c.addEventListener('click', async () => {
+      try {
+        const r = await api('/api/strategies', { method: 'POST',
+          body: JSON.stringify({ id: s.id, status: c.dataset.st }) });
+        strategiesCache = r.list || [];
+        showStrategy(s.id);   // re-render detail with new status
+      } catch (e) { alert(String(e.message || e)); }
+    }));
   renderStrategies();
 }
 

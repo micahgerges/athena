@@ -1262,6 +1262,28 @@ async fn h_strategies_post(
         return e.into_response();
     }
     let mut list = load_strategies(&app);
+    // status workflow: {id, status} — idea → candidate → testing → proven → live
+    if let (Some(id), Some(st)) = (
+        body.get("id").and_then(|v| v.as_str()),
+        body.get("status").and_then(|v| v.as_str()),
+    ) {
+        const ALLOWED: [&str; 5] = ["idea", "candidate", "testing", "proven", "live"];
+        if !ALLOWED.contains(&st) {
+            return (StatusCode::BAD_REQUEST, "bad status").into_response();
+        }
+        let found = list.iter_mut().find(|s| {
+            s.get("id").and_then(|i| i.as_str()) == Some(id)
+        });
+        match found {
+            Some(entry) => entry["status"] = json!(st),
+            None => return (StatusCode::NOT_FOUND, "no such strategy").into_response(),
+        }
+        let payload = serde_json::to_string_pretty(&list).unwrap_or_else(|_| "[]".into());
+        if let Err(e) = fs::write(strategies_path(&app), payload) {
+            return (StatusCode::CONFLICT, format!("write failed: {e}")).into_response();
+        }
+        return ctl_ok(json!({ "ok": true, "list": list }));
+    }
     if let Some(id) = body.get("delete").and_then(|v| v.as_str()) {
         list.retain(|s| s.get("id").and_then(|i| i.as_str()) != Some(id));
     } else {
@@ -1318,6 +1340,7 @@ async fn h_strategies_post(
                 "url": url,
                 "tags": tags,
                 "notes": notes,
+                "status": "idea",
                 "created": now.to_rfc3339(),
             }),
         );

@@ -1,9 +1,10 @@
 # The Scout → Research → Assess agent (the autonomous hunter).
 # Scheduled by the daemon; `python -m athena_research scout` runs one pass.
 enabled: true
+interval_secs: 300      # pass every5m (was600) — wider net, same gates
 networks: [solana]
-max_scout: 15       # candidates through the safety checklist per pass
-max_assess: 3       # LLM judgments per pass (cost + rate bound)
+max_scout: 60           # candidates through the safety checklist per pass (was15)
+max_assess: 6           # LLM judgments per pass (cost + rate bound; was3)
 assess_cooldown_mins: 360   # never re-judge the same mint sooner than this
 safety_fail_cooldown_mins: 360  # don't re-veto the same coin every pass —
                                 # faster runs, scout slots go to FRESH coins
@@ -21,7 +22,7 @@ assess_posture: balanced
 fomo:
   enabled: true
   handle: princeofegypt
-  positions_top_k: 5
+  positions_top_k: 10
   follows_ttl_days: 7
-  positions_ttl_hours: 24
-  trending_ttl_hours: 6
+  positions_ttl_hours: 12
+  trending_ttl_hours: 1   # fresh trending board hourly (ETag304s are free)
