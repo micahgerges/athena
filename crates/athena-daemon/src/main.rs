@@ -1098,13 +1098,8 @@ async fn run_heartbeat(app: Arc<App>, interval: u64) {
                 println!("[poller] {ev}");
                 let _ = ctx.journal.append("copy_signal", "poller", &json!({ "event": ev }));
             }
-
-            // Scout agent (detached thread — the hunt must never stall this
-            // heartbeat; its SCOUT lines are journaled by the thread itself)
-            for ev in scout::maybe_tick(&a.config_dir, &a.data_dir) {
-                println!("[scout] {ev}");
-                let _ = ctx.journal.append("scout", "agent", &json!({ "event": ev }));
-            }
+            // scout pass ownership moved to the v2 jobs box (jobs.rs) —
+            // the heartbeat no longer spawns the hunt (RESTART.md)
             Ok((killed, paused))
         })
         .await;

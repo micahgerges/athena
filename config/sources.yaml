@@ -20,6 +20,18 @@ sources:
       Helius wallet poller (config/watched_wallets.yaml). Keys:
       FOMOAPI_KEY + HELIUS_API_KEY (already in .env).
 
+  - id: geckoterminal
+    name: GeckoTerminal (trending + new pools)
+    kind: api
+    endpoint: https://api.geckoterminal.com
+    enabled: true
+    notes: >-
+      The keyless workhorse (v1 agent.py): trending pools per network plus
+      brand-new pools — the "early side" where fresh listings arrive
+      (trending alone only shows coins that already ran). No key, no
+      budget. FOMO board rows are merged with Gecko's live activity
+      metrics before judging.
+
   - id: london-strategic-edge
     name: London Strategic Edge
     kind: api

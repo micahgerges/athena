@@ -66,6 +66,43 @@ fn due(now: u64, last: u64, interval: u64) -> bool {
     now.saturating_sub(last) >= interval.max(60)
 }
 
+/// Human-readable hunt schedule for the job panel: disabled / running /
+/// next due. Same cfg+state+lock truth `maybe_tick` gates on.
+pub fn schedule_note(config_dir: &Path, data_dir: &Path) -> String {
+    if !config_dir.join("agent.yaml").exists() {
+        return "no agent.yaml".into();
+    }
+    let cfg = match fs::read_to_string(config_dir.join("agent.yaml")) {
+        Ok(raw) => parse_cfg(&raw),
+        Err(_) => AgentCfg {
+            enabled: enabled_default(),
+            interval_secs: interval_default(),
+        },
+    };
+    if !cfg.enabled {
+        return "hunt disabled (agent.yaml)".into();
+    }
+    if let Ok(md) = fs::metadata(data_dir.join("copy/.scout.lock")) {
+        let fresh = md
+            .modified()
+            .ok()
+            .and_then(|m| m.elapsed().ok())
+            .map(|d| d.as_secs() < 1000)
+            .unwrap_or(false);
+        if fresh {
+            return "hunt pass running".into();
+        }
+    }
+    let now = now_epoch();
+    let last = load_state(data_dir);
+    if due(now, last, cfg.interval_secs) {
+        "hunt due".into()
+    } else {
+        let remain = cfg.interval_secs.max(60) - now.saturating_sub(last);
+        format!("next hunt in {}m", (remain + 59) / 60)
+    }
+}
+
 /// Heartbeat hook. Returns immediate events only (launch/failure notes) —
 /// the actual SCOUT lines are printed and journaled by the spawned thread.
 pub fn maybe_tick(config_dir: &Path, data_dir: &Path) -> Vec<String> {
@@ -171,6 +208,10 @@ fn run_pass(config_dir: &Path, data_dir: &Path) {
     let journal = Journal::open(&data_dir.join("state.db"));
     for line in stdout.lines().filter(|l| l.starts_with("SCOUT")) {
         println!("[scout] {line}");
+        // the pass summary → file for the v2 job panel to show verbatim
+        if line.starts_with("SCOUT pass:") {
+            let _ = fs::write(data_dir.join("scout_last.txt"), line);
+        }
         if let Ok(j) = &journal {
             let _ = j.append("scout", "agent", &json!({ "event": line }));
         }
