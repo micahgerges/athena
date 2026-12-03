@@ -85,8 +85,11 @@ name = "athena-api"
 version = "0.1.0"
 dependencies = [
  "athena-core",
+ "athena-trash",
  "axum",
+ "chrono",
  "serde",
+ "serde_json",
  "serde_yaml",
  "tokio",
 ]
@@ -160,6 +163,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "athena-server"
+version = "0.1.0"
+dependencies = [
+ "athena-api",
+ "athena-core",
+ "athena-scout",
+ "athena-trash",
+ "axum",
+ "chrono",
+ "clap",
+ "tokio",
+]
+
+[[package]]
 name = "athena-strategies"
 version = "0.1.0"
 dependencies = [
@@ -179,6 +196,8 @@ name = "athena-trash"
 version = "0.1.0"
 dependencies = [
  "athena-core",
+ "chrono",
+ "serde_json",
 ]
 
 [[package]]

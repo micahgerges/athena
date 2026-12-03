@@ -7,9 +7,10 @@ repository.workspace = true
 
 [dependencies]
 athena-core.workspace = true
+athena-trash.workspace = true
 axum.workspace = true
 tokio.workspace = true
 serde.workspace = true
-
-[dev-dependencies]
+serde_json.workspace = true
 serde_yaml.workspace = true
+chrono.workspace = true
