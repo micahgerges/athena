@@ -1292,10 +1292,22 @@ async function applyMode() {
   });
 }
 
+// coin title + TIMEFRAME in the chart box corner. The trade truth is
+// HOURLY (paper.rs hardcodes interval=60, memes = Gecko hourly,
+// shadow/outcome grade on60) — the chip shows what the chart feeds.
+function timeframeLabel(min) {
+  return (min >= 60 && min % 60 === 0) ? (min / 60) + 'h' : min + 'm';
+}
+function updateChartTitle() {
+  const ct = document.getElementById('chartTitle');
+  if (!ct) return;
+  ct.textContent = curPair
+    ? `${labelFor(curPair)} · ${timeframeLabel(chartInterval)}` : '';
+}
+
 function selectPair(p) {
   curPair = p;
-  const ct = document.getElementById('chartTitle');
-  if (ct) ct.textContent = labelFor(p);   // coin title, top-left of the box
+  updateChartTitle();
   document.querySelectorAll('#paperRows tr[data-pair]').forEach(tr =>
     tr.classList.toggle('sel', tr.dataset.pair === p));
   renderMarkers();   // markers belong to THIS coin only (re-filter now,
@@ -1434,6 +1446,10 @@ async function loadBars() {
     const rows = await res.json();
     if (!rows.length) { note.textContent = 'no bars yet — fetching…'; return; }
     note.textContent = '';
+    if (chartInterval !== 60) {
+      note.textContent = `⚠ chart feed is ${timeframeLabel(chartInterval)} but every trade runs ` +
+        `on HOURLY bars (paper.rs interval=60) — keep config/chart.yaml at60`;
+    }
     // adaptive precision: a sub-penny mint must not render as "0.00"
     const last = rows[rows.length - 1].close;
     const prec = last >= 1000 ? 2 : last >= 1 ? 4 : last >= 0.01 ? 6 : 8;
@@ -1586,6 +1602,7 @@ function renderStatus(s) {
     s.controls_locked ? '— controls LOCKED (no token configured)' : '';
   if (s.chart) {
     chartInterval = s.chart.interval_minutes;
+    updateChartTitle();   // timeframe shown even when the pair doesn't change
     pairLabels = s.chart.pair_labels || {};
     tvSymbols = s.chart.tv_symbols || {};
     // table rows are the pair selector now — seed the chart once, and

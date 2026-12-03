@@ -30,6 +30,16 @@ only** (M4). Memes are mathematically untradeable at $50 (M5 scale).
 | notify | on events | quiet hours + cooldowns; `data/notify.live` gates LIVE | `notify.rs` |
 | chat | on demand | mimo over the journal (read-only) | `chat.rs` |
 
+**One timeframe truth: HOURLY.** Every trade is taken and evaluated on
+hourly bar closes — paper.rs hardcodes `interval=60`, the meme lane
+fills on GeckoTerminal hourly candles, shadow/outcome grade against
+`interval=60`, and horizons (48h/12h) count hourly bars. The chart
+feed (`config/chart.yaml`) must stay `interval_minutes: 60`; if it
+ever drifts, the dashboard chart shows a ⚠ warning naming the
+mismatch instead of silently charting a different timeframe than the
+trades happened on. The chart title chip shows the active timeframe
+(`BTC/USD ·1h`).
+
 **NOT running (offline/manual/parked):** bench & sweep (run by hand),
 regime A/B (parked, mixed results), RWA scan (`rwa --scan`, manual),
 decision-layer live wiring (parked), backups (`scripts/backup.sh`,
