@@ -2329,6 +2329,16 @@ function fomoLink(handle) {
     `target="_blank" rel="noopener noreferrer" title="Open ${esc(handle)} on fomo">${esc(handle)}</a>`;
 }
 
+// the owner's ACTIVE handle (Settings → FOMO username) — cached, refreshed
+// whenever Settings loads keys so an edit shows up immediately
+let ownerHandle = null;
+async function refreshOwnerHandle() {
+  try {
+    const s = await api('/api/settings');
+    ownerHandle = ((s.keys || {}).FOMO_HANDLE || {}).hint || null;
+  } catch (e) { /* keep last known */ }
+}
+
 async function loadCopy() {
   try {
     const c = await api('/api/copy');
@@ -2337,10 +2347,12 @@ async function loadCopy() {
       ? `scorecard ${String(c.fetched_at).slice(0, 10)} · ${c.total} tracked`
       : 'no scorecard yet — run: copy --fetch';
     const rows = c.traders || [];
+    if (ownerHandle === null) await refreshOwnerHandle();
+    const oh = ownerHandle;
     document.getElementById('copyCards').innerHTML = `
       <div class="card"><div class="k">tracked traders</div><div class="v">${c.total || 0}</div><div class="s">FomoTop leaderboard</div></div>
-      <div class="card"><div class="k">top trust</div><div class="v" style="font-size:15px">${rows[0] ? rows[0].handle : '–'}</div><div class="s">${rows[0] ? 'trust ' + rows[0].trust : ''}</div></div>
-      <div class="card"><div class="k">owner handle</div><div class="v" style="font-size:15px">${rows.some(r => (r.handle || '').toLowerCase() === 'princeofegypt') ? 'in list' : 'not tracked there'}</div><div class="s">fomo.family: princeofegypt</div></div>
+      <div class="card"><div class="k">top trust</div><div class="v" style="font-size:15px">${rows[0] ? fomoLink(rows[0].handle) : '–'}</div><div class="s">${rows[0] ? 'trust ' + rows[0].trust : ''}</div></div>
+      <div class="card"><div class="k">owner handle</div><div class="v" style="font-size:15px">${esc(oh || 'not set')}</div><div class="s">${oh ? 'Settings → FOMO username' : 'set it in Settings'}</div></div>
       <div class="card"><div class="k">last mirror</div><div class="v" style="font-size:13px">${c.mirror ? 'ran ✓' : 'never'}</div><div class="s">${c.mirror ? c.mirror.file.replace('mirror-', '').replace('.md', '') : 'copy --mirror'}</div></div>`;
     document.getElementById('copyTop').innerHTML = rows.length
       ? rows.map((t, i) => `<tr><td class="ts">${i + 1}</td><td class="kind">${fomoLink(t.handle)}</td>
@@ -2785,6 +2797,7 @@ async function loadKeys() {
         ? ('set ' + (info.hint || '') + (info.src ? ' · ' + info.src : ''))
         : 'not set';
     });
+    ownerHandle = ((s.keys || {}).FOMO_HANDLE || {}).hint || null; // Intel card follows edits
   } catch (e) { console.error('settings', e); }
 }
 async function saveKey(name) {
