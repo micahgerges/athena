@@ -5,6 +5,10 @@ A portable, self-improving crypto trading **harness**: deterministic Rust core
 baselines + LLM reasoning), append-only evidence journal, and a bounded
 self-improvement loop. The LLM reasons, learns, and explains — it never executes.
 
+> **STATE.md is the source of truth for what's true today** — goal, running
+> cadence, measured funnel, glossary, file map, open decisions. The status
+> block below this line is historical.
+
 **Status (2026-12-01)** — one container runs everything: the 24/7 daemon
 (dashboard, paper trading, Signal alerts, chat) **and** the research runtime
 (benches, sweep, walk-forward, PBO, readiness, reflection). The **Scout**

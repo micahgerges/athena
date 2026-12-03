@@ -100,16 +100,26 @@ this table is the source of truth.
 ##6. File map
 
 ```
-crates/athena-daemon/   Rust daemon + ALL dashboard UI (dashboard.html)
-research/athena_research/  python: scout, safety, assessor, shadow,
-                           bars, lse, rwa, decision, bench, sweep
+crates/athena-daemon/src/
+  main.rs         routes, heartbeat, bench views (slimmed by the reorg)
+  auth.rs         token / sessions / login / logout / auth-gate
+  secrets.rs      Settings-page API-key store (allowlisted names)
+  strategies.rs   library store + handlers
+  paper.rs bars.rs chat.rs notify.rs poller.rs scout.rs summary.rs
+  dashboard.html  ALL dashboard UI (single page)
+research/athena_research/
+  agent.py        the scout (safety → assess → shadow → execute)
+  selftest.py     the153-check trust suite (moved out of __main__)
+  __main__.py     CLI only (thin: subcommands delegate)
+  safety bars lse rwa decision decision_layer shadow bench sweep
+  outcome social copy keys …   one concern per file
 config/                 agent.yaml (scout), paper.yaml (configs+exits),
                         producers.yaml (roster metadata), notifications.yaml
 data/                   RUNTIME ONLY (gitignored): bars.db, journal,
                         candidates, strategies, sessions, keys, weights
 scripts/                backup.sh
-DESIGN.md README.md WALKTHROUGH.md   older docs — this file supersedes
-                                     them for "what is true today"
+DESIGN.md README.md WALKTHROUGH.md   historical detail — this file is
+                                     what is true today
 ```
 
 ##7. Open decisions (owner)
