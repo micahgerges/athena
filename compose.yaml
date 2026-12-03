@@ -57,50 +57,6 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  # ---------------------------------------------------------------- v2
-  # Athena v2 (RESTART.md): ONE process = THE API + four job boxes
-  # (scout / trade / strategies / trash). Runs BESIDE v1 until the swap —
-  # same image, different binary, data/v2/ is its namespace.
-  # - LAN-reachable per owner (2026-12-03): http://192.168.0.100:7789 —
-  #   same pattern as v1's .100:7788. NO AUTH YET: the auth middleware
-  #   (v1 session pattern) is the very next task before anything else
-  #   changes or gets wider exposure.
-  # - config mounted READ-WRITE: UI-managed config is the whole point.
-  athena-v2:
-    image: athena:0.2.0
-    container_name: athena-v2
-    restart: unless-stopped
-    entrypoint: ["athena-v2"]
-    command:
-      - "--config-dir"
-      - "/app/config"
-      - "--data-dir"
-      - "/app/data"
-      - "--bind"
-      - "0.0.0.0:7789"
-      - "--interval"
-      - "15"
-    ports:
-      - "7789:7789"
-    healthcheck:
-      test: ["CMD", "curl", "-sf", "http://127.0.0.1:7789/api/health"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-    env_file:
-      - ./.env   # LLM_* + FOMOAPI_KEY + LSE_API_KEY (LLM loops land next)
-    volumes:
-      - ./config:/app/config     # rw — UI-managed config writes
-      - ./data:/app/data
-      - ./.env:/app/.env:ro
-    networks:
-      - jarvis-opencode
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-
 networks:
   jarvis-opencode:
     external: true

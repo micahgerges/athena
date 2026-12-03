@@ -81,20 +81,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
-name = "athena-api"
-version = "0.1.0"
-dependencies = [
- "athena-core",
- "athena-trash",
- "axum",
- "chrono",
- "serde",
- "serde_json",
- "serde_yaml",
- "tokio",
-]
-
-[[package]]
 name = "athena-core"
 version = "0.1.0"
 dependencies = [
@@ -111,6 +97,8 @@ dependencies = [
  "athena-core",
  "athena-journal",
  "athena-risk",
+ "athena-scout",
+ "athena-trash",
  "axum",
  "chrono",
  "chrono-tz",
@@ -160,20 +148,6 @@ version = "0.1.0"
 dependencies = [
  "athena-core",
  "serde_yaml",
-]
-
-[[package]]
-name = "athena-server"
-version = "0.1.0"
-dependencies = [
- "athena-api",
- "athena-core",
- "athena-scout",
- "athena-trash",
- "axum",
- "chrono",
- "clap",
- "tokio",
 ]
 
 [[package]]

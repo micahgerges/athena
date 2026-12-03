@@ -5,9 +5,9 @@ members = [
     "crates/athena-risk",
     "crates/athena-journal",
     "crates/athena-daemon",
-    # v2 boxes (RESTART.md) — one process, distinct crates
-    "crates/athena-api",
-    "crates/athena-server",
+    # v2 boxes (RESTART.md) — merged INTO the daemon (owner: "you don't
+    # have to rewrite v1, you can just change the stuff i wanted to be
+    # different"); routes live in daemon/src/v2.rs, loops in jobs.rs
     "crates/athena-scout",
     "crates/athena-trade",
     "crates/athena-strategies",
@@ -26,6 +26,7 @@ repository = "https://github.com/micahgerges/athena"
 athena-core = { path = "crates/athena-core" }
 athena-risk = { path = "crates/athena-risk" }
 athena-journal = { path = "crates/athena-journal" }
+athena-scout = { path = "crates/athena-scout" }
 athena-trash = { path = "crates/athena-trash" }
 
 serde = { version = "1", features = ["derive"] }

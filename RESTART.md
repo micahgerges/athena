@@ -4,11 +4,16 @@ Owner mandate: **keep the UI/style, rebuild everything else.**
 Labels: **[FIRM]** = stated definitively, built exactly. **[DIR]** = direction /
 example — stays loose until confirmed, never hard-coded as spec.
 
-> **Status:** v2 daemon (`athena-v2`) runs beside v1 at
-> `http://192.168.0.100:7789` — THE API + all four job loops live and
-> ticking. **No auth yet** — auth middleware (v1 session pattern) is the
-> very next task before anything else changes. v1 keeps trading paper
-> untouched.
+> **Status (corrected2026-12-03, owner: "you don't have to rewrite v1,
+> you can just change the stuff i wanted to be different"):** v2 lives
+> **inside the existing `athena` process** — no second binary, no second
+> container. New routes at `http://192.168.0.100:7788/api/{jobs,categories,sources,models,trash,candidates}`
+> inherit v1's `auth_gate` + sessions automatically; the four job loops
+> tick in `crates/athena-daemon/src/jobs.rs`; handlers in `src/v2.rs`.
+> Kept untouched: auth, sessions, bars, paper, notify, chat, dashboard
+> (its look, its wiring stays until the UI port). The temporary
+> `athena-api`/`athena-server` scaffolding crates were merged in and
+> deleted; `athena-v2` compose service removed.
 
 ## Working rules (from the restart conversation)
 
@@ -130,8 +135,9 @@ crates/
   athena-trash       job box: reasoned rejections
   athena-llm         per-job model assignment + client
   athena-venues      alpaca (inert) + dex (TBD)
-  athena-api         axum router: THE door
-  athena-daemon      v1 — keeps running until v2 swaps in, then deleted
+  athena-daemon      THE one process: v1 subsystems kept (auth, bars,
+                     paper, notify, chat, dashboard) + v2 merged in —
+                     routes in src/v2.rs, job loops in src/jobs.rs
 
 research/ (python)  the ONE justified island: backtest / walk-forward /
                      sweep math (pandas ecosystem is legitimately better),

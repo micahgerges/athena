@@ -35,8 +35,6 @@ ENV OMP_NUM_THREADS=12
 ENV MKL_NUM_THREADS=12
 
 COPY --from=rust /src/target/release/athena /usr/local/bin/athena
-# v2: THE API + four job boxes (RESTART.md) — runs beside v1 until the swap
-COPY --from=rust /src/target/release/athena-v2 /usr/local/bin/athena-v2
 COPY research/athena_research /app/athena_research
 
 WORKDIR /app

@@ -14,13 +14,18 @@ mod summary;
 mod auth;
 mod secrets;
 mod strategies;
+mod jobs; // v2: the four job loops (RESTART.md)
+mod v2; // v2: UI-manageable config + job/trash/candidates routes
 use auth::*;
 use secrets::*;
 use strategies::*;
 
 use anyhow::{bail, Context, Result};
+use athena_core::config::{CategoryTree, ModelAssignments, SourceRegistry};
+use athena_core::{Candidate, JobState, JobStatus, Rejection, RejectionKind};
 use athena_journal::Journal;
 use athena_risk::{KillSwitch, RiskConfig, RiskState};
+use athena_trash::TrashLog;
 use axum::{
     extract::{Query, State},
     http::{HeaderMap, StatusCode},
@@ -34,7 +39,8 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 const DASHBOARD_PAGE: &str = include_str!("dashboard.html");
@@ -225,12 +231,81 @@ struct App {
     sessions: Mutex<HashMap<String, Instant>>,
     /// login brute-force throttle
     login_fails: Mutex<LoginFails>,
+    // ---- v2 (RESTART.md): four job boxes + UI-manageable config ----
+    /// live job status — written by the loops in `jobs.rs`, read by
+    /// `/api/jobs`
+    jobs: RwLock<HashMap<String, JobStatus>>,
+    /// pause flags, one per job
+    controls: HashMap<String, Arc<AtomicBool>>,
+    /// qualified candidates queued for trade (JSONL-persisted)
+    candidates: RwLock<Vec<Candidate>>,
+    candidates_path: PathBuf,
+    /// append-only reasoned-rejection log (TRASH)
+    trash: TrashLog,
 }
 
 #[derive(Default)]
 struct LoginFails {
     fails: u32,
     until: Option<Instant>,
+}
+
+/// The v2 fields, built the same way everywhere App is constructed
+/// (serve, heartbeat, tests): seeded job registry, pause flags, the
+/// rehydrated candidate queue, and the trash log — all under `data/v2/`.
+fn build_v2(
+    data_dir: &Path,
+) -> (
+    RwLock<HashMap<String, JobStatus>>,
+    HashMap<String, Arc<AtomicBool>>,
+    RwLock<Vec<Candidate>>,
+    PathBuf,
+    TrashLog,
+) {
+    let mut jobs = HashMap::new();
+    let mut controls = HashMap::new();
+    for id in jobs::JOB_IDS {
+        jobs.insert(
+            id.to_string(),
+            JobStatus {
+                id: id.to_string(),
+                state: JobState::Stopped,
+                detail: "not started".into(),
+                last_run: None,
+            },
+        );
+        controls.insert(id.to_string(), Arc::new(AtomicBool::new(false)));
+    }
+    let v2dir = data_dir.join("v2");
+    let candidates_path = v2dir.join("candidates.jsonl");
+    // Restart-safe: rehydrate whatever the last run queued.
+    let candidates = v2::load_jsonl(&candidates_path);
+    (
+        RwLock::new(jobs),
+        controls,
+        RwLock::new(candidates),
+        candidates_path,
+        TrashLog::new(v2dir.join("trash.jsonl")),
+    )
+}
+
+/// Full App for every construction site (serve, heartbeat, tests).
+fn build_app(config_dir: PathBuf, data_dir: PathBuf) -> App {
+    let token = resolve_token();
+    let sessions = Mutex::new(load_sessions(&data_dir));
+    let (jobs, controls, candidates, candidates_path, trash) = build_v2(&data_dir);
+    App {
+        config_dir,
+        data_dir,
+        token,
+        sessions,
+        login_fails: Mutex::default(),
+        jobs,
+        controls,
+        candidates,
+        candidates_path,
+        trash,
+    }
 }
 
 fn ctx_of(app: &App) -> Result<Ctx, StatusCode> {
@@ -903,6 +978,16 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/login", post(h_login))
         .route("/api/logout", post(h_logout))
         .route("/api/auth", get(h_auth))
+        // ---- v2: UI-manageable config + the four job boxes (RESTART.md).
+        // Everything below inherits auth_gate via the router-wide .layer.
+        .route("/api/categories", get(v2::get_categories).put(v2::put_categories))
+        .route("/api/sources", get(v2::get_sources).put(v2::put_sources))
+        .route("/api/models", get(v2::get_models).put(v2::put_models))
+        .route("/api/jobs", get(v2::get_jobs))
+        .route("/api/jobs/{id}/pause", post(v2::pause_job))
+        .route("/api/jobs/{id}/resume", post(v2::resume_job))
+        .route("/api/trash", get(v2::get_trash).post(v2::post_trash))
+        .route("/api/candidates", get(v2::get_candidates).post(v2::post_candidate))
         .route("/vendor/lightweight-charts.js", get(h_chart_lib))
         .route("/vendor/klinecharts.js", get(h_kline_lib))
         .layer(axum::middleware::from_fn_with_state(
@@ -1087,28 +1172,21 @@ fn main() -> Result<()> {
         }
         Cmd::Heartbeat { interval } => {
             let rt = tokio::runtime::Runtime::new()?;
-            let app = Arc::new(App {
-                config_dir: cli.config_dir.clone(),
-                data_dir: cli.data_dir.clone(),
-                token: resolve_token(),
-                sessions: Mutex::new(load_sessions(&cli.data_dir)),
-                login_fails: Mutex::default(),
-            });
+            let app = Arc::new(build_app(cli.config_dir.clone(), cli.data_dir.clone()));
             rt.block_on(async move {
                 println!("athena heartbeat every {interval}s (no dashboard)");
                 run_heartbeat(app, interval).await;
             });
         }
         Cmd::Serve { bind, interval } => {
-            let app = Arc::new(App {
-                config_dir: cli.config_dir.clone(),
-                data_dir: cli.data_dir.clone(),
-                token: resolve_token(),
-                sessions: Mutex::new(load_sessions(&cli.data_dir)),
-                login_fails: Mutex::default(),
-            });
+            let app = Arc::new(build_app(cli.config_dir.clone(), cli.data_dir.clone()));
             let rt = tokio::runtime::Runtime::new()?;
             rt.block_on(async move {
+                {
+                    // The four v2 job boxes tick beside the heartbeat
+                    // (RESTART.md) — one process, nothing scattered.
+                    jobs::spawn_all(app.clone(), interval);
+                }
                 {
                     let a = app.clone();
                     tokio::spawn(async move { run_heartbeat(a, interval).await });
@@ -1257,13 +1335,7 @@ mod auth_tests {
 
     #[test]
     fn sessions_expire() {
-        let app = App {
-            config_dir: PathBuf::from("/tmp"),
-            data_dir: PathBuf::from("/tmp"),
-            token: Some("k".into()),
-            sessions: Mutex::new(HashMap::new()),
-            login_fails: Mutex::default(),
-        };
+        let app = build_app(PathBuf::from("/tmp"), PathBuf::from("/tmp"));
         let id = new_session_id(&app);
         assert_eq!(id.len(), 16);
         app.sessions.lock().unwrap().insert(id.clone(), Instant::now());
