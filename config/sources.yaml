@@ -3,28 +3,42 @@
 # each data point on its merits (owner: "addable, visible equal (yet judged
 # by an LLM)").
 #
-# Seeded entries below are SLOTS from the restart conversation (direction,
-# not spec) — disabled until their details are confirmed. See RESTART.md.
+# Owner (2026-12-03): "for fomo and LSE we already use them so just use
+# those" — both slots point at v1's existing integrations and are ENABLED.
 
 sources:
   - id: fomo-family
-    name: FOMO Family (followed wallets)
+    name: FOMO Family (fomoapi.io)
     kind: api
-    endpoint: ""              # API details = open item
-    enabled: false
+    endpoint: https://api.fomoapi.io
+    enabled: true
     notes: >-
-      [DIR] Notify when someone I follow buys a coin. Endpoint/auth TBD.
+      v1 integration (research/athena_research/social.py): who I follow on
+      fomo — their open positions + trending leaderboard, with TTL budget
+      discipline (follows 7d, positions 24h top-k, trending 6h ETag;
+      failures degrade to last cache). On-chain delta confirmation via the
+      Helius wallet poller (config/watched_wallets.yaml). Keys:
+      FOMOAPI_KEY + HELIUS_API_KEY (already in .env).
 
   - id: london-strategic-edge
     name: London Strategic Edge
-    kind: feed
-    endpoint: ""              # what it is / endpoint = open item
-    enabled: false
-    notes: "[DIR] Named by the owner as a stock data source. Details TBD."
+    kind: api
+    endpoint: https://londonstrategicedge.com
+    enabled: true
+    notes: >-
+      v1 integration (research/athena_research/lse.py, official `lse` SDK):
+      US/UK/CA equities candles at14 resolutions,41.8k macro series,
+      economic calendar, insider trades, COT,56 cryptos (second-source
+      cross-check). TTL-cached under data/lse_cache/ (free plan:50 GB/mo,
+      10 exports/hr) — `lse --check` validates the key. Key: LSE_API_KEY
+      (already in .env).
 
   - id: insider-trading
     name: Politician / large-company trading
     kind: filing
-    endpoint: ""              # capitoltrades / quiver / openinsider class
+    endpoint: ""
     enabled: false
-    notes: "[DIR] Owner: 'heck maybe' — a maybe, not a commitment. Details TBD."
+    notes: >-
+      [DIR] owner: "heck maybe". Note: LSE already delivers CORPORATE
+      insider trades (Form4) + COT — this slot is for POLITICIAN
+      (congressional) filings specifically. Still a maybe; details TBD.

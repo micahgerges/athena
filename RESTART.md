@@ -140,15 +140,30 @@ schedulers), the scattered schedulers, v1's main.rs route table, the v1
 paper/exit loop as-is. The dashboard's **look** survives; its wiring gets
 repointed at the v2 API.
 
+## Resolved (2026-12-03, owner)
+
+- **Sources: "for fomo and LSE we already use them so just use those."**
+  `fomo-family` → fomoapi.io social layer (`social.py`, FOMOAPI_KEY) +
+  Helius wallet poller (`watched_wallets.yaml`); `london-strategic-edge`
+  → `lse.py` (official SDK, LSE_API_KEY). Both slots **enabled** in
+  `config/sources.yaml` with their real endpoints and keys.
+- **Alpaca:** "inert until account is right" — confirmed.
+- **DEX for now:** "just use whatever we were already using for paper
+  trading" → Kraken for pairs, GeckoTerminal for memecoins (data +
+  simulated fills), recorded in `categories.yaml`. Real-DEX choice is a
+  go-live decision, not a blocker.
+
 ## Open items (NOT decided — research before building)
 
-- **DEX venue** for pairs: spot swaps (Jupiter/Orca), native-BTC routes
-  (THORChain class), or perps (Hyperliquid class) — safety-checklist review
-  first, same as the chain-widening review.
-- **fomo.family** API specifics; **London Strategic Edge** — what it is,
-  endpoint, auth. Both are slots, not specs.
+- **Real DEX venue** at go-live: spot swaps (Jupiter/Orca class),
+  native-BTC routes (THORChain class), or perps (Hyperliquid class) —
+  safety-checklist review first, same as the chain-widening review.
 - **Politician/company source** candidates (capitoltrades / quiver /
-  openinsider class) [DIR "maybe"].
+  openinsider class) [DIR "maybe"] — corporate insiders already arrive
+  via LSE.
 - **Alpaca adapter** scope while inert: config + client, no keys, no orders.
+- **Porting v1's source fetchers** (`social.py`, `lse.py`) to Rust when
+  the scout loop lands — thin HTTP + TTL cache fits Rust; the documented
+  budget discipline carries over.
 - Auth middleware on the v2 API (reuse v1 session pattern).
 - Porting the dashboard UI onto the v2 API.

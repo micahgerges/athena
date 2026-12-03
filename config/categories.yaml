@@ -13,7 +13,10 @@ categories:
   - id: crypto
     name: Crypto
     enabled: true
-    venues: []                # DEX venue = open item (RESTART.md)
+    # For now = whatever v1 paper trading used (owner,2026-12-03):
+    # pairs on Kraken, memecoins on GeckoTerminal — data + simulated
+    # fills. The real-DEX choice is deferred to go-live (RESTART.md).
+    venues: [kraken, geckoterminal]
     instruments: []
     subcategories:
       - id: pairs
