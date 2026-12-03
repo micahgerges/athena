@@ -928,6 +928,8 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/copy", get(h_copy))
         // the scout's full journal: every row, paged + searchable
         .route("/api/scout", get(v2::get_scout))
+        // the owner's fomo follows (Intel → Traders I follow)
+        .route("/api/follows", get(v2::get_follows))
         .route("/api/chat/sessions", get(h_chat_sessions))
         .route("/api/chat/messages", get(h_chat_messages))
         .route("/api/chat", post(h_chat))

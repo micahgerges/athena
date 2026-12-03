@@ -218,6 +218,20 @@ pub async fn get_scout(
     })))
 }
 
+// ---------------------------------------------------------------- follows
+
+/// Who the owner follows (social.py's7-day cache) — the Intel tab's
+/// "Traders I follow" table. Missing cache = honest empty state.
+pub async fn get_follows(State(app): State<Arc<App>>) -> ApiResult<serde_json::Value> {
+    let raw = fs::read_to_string(app.data_dir.join("copy/follows.json")).unwrap_or_default();
+    let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or(json!({}));
+    Ok(Json(json!({
+        "fetched_at": v.get("fetched_at").cloned().unwrap_or(Value::Null),
+        "count": v.get("count").cloned().unwrap_or(Value::Null),
+        "followers": v.get("followers").cloned().unwrap_or(json!([])),
+    })))
+}
+
 // ----------------------------------------------------------------- models
 
 pub async fn get_models(State(app): State<Arc<App>>) -> ApiResult<ModelAssignments> {

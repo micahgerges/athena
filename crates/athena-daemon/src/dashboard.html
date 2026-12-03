@@ -368,6 +368,10 @@
     border: 1px solid var(--line); color: var(--txt); border-radius: 8px;
     padding: 6px 10px; font-size: 12.5px; }
   #scoutPager { justify-content: center; }
+  /* fomo profile links (Intel tables) — in-family, new tab */
+  .flink { color: var(--txt); text-decoration: underline;
+    text-decoration-color: var(--line); text-underline-offset: 3px; }
+  .flink:hover { color: var(--dim); text-decoration-color: var(--dim); }
   .sd-rules { margin: 6px 0 10px; padding-left: 18px; }
   .sd-rules li { font-size: 13px; line-height: 1.6; color: var(--txt);
     margin-bottom: 5px; }
@@ -816,6 +820,11 @@ try {
     <thead><tr><th>#</th><th>trader</th><th>win%</th><th>picks</th><th>trust</th><th>roi-bot%</th></tr></thead>
     <tbody id="copyTop"><tr><td colspan="6" class="ts">loading…</td></tr></tbody>
   </table>
+  <div class="ls-head">Traders I follow <span class="dim" style="font-weight:400">· from your fomo follows — fetched with the scout pass</span></div>
+  <table>
+    <thead><tr><th>#</th><th>trader</th><th>pnl24h</th><th>volume</th><th>trades</th><th>followers</th></tr></thead>
+    <tbody id="followRows"><tr><td colspan="6" class="ts">loading…</td></tr></tbody>
+  </table>
   <pre id="copyMirror" style="background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:12px;overflow-x:auto;margin-top:8px;white-space:pre-wrap"></pre>
   </section>
 
@@ -1040,7 +1049,11 @@ let TOKEN = (localStorage.getItem('athena_token') || '')
 
 // ---------- chart (TradingView Lightweight Charts, self-hosted) ----------
 let chart = null, candleSeries = null, volSeries = null;
-let curPair = null, chartInterval = 60, pairLabels = {};
+// boot default: a persisted manual selection wins; otherwise the latest
+// open trade picks the pair (seedChartPair)
+let curPair = localStorage.getItem('athena_pair') || null;
+let chartInterval = 60, pairLabels = {};
+let barSig = null;   // last rendered bars — incremental updates rely on it
 // last status payload + limits (for the dollarized risk envelope, which
 // needs both the % limits AND the live paper equity to compute dollars)
 let statusCache = null, limitsCache = null;
@@ -1080,7 +1093,9 @@ function say(s) {
 function initChart() {
   if (chart || !window.LightweightCharts) return;
   chart = LightweightCharts.createChart(document.getElementById('chart'), {
-    layout: { background: { color: '#141413' }, textColor: '#b0aea5', attributionLogo: false },
+    layout: { background: { color: '#141413' }, textColor: '#b0aea5', attributionLogo: false,
+      fontFamily: getComputedStyle(document.documentElement)
+        .getPropertyValue('--font-mono').trim() || undefined },
     // original line tone: the real "second border" was our global
     // table{} rule hitting LWC's internal layout table (fixed below) —
     // the padding2px gap keeps these lines off the widget border
@@ -1406,6 +1421,7 @@ function updateChartTitle() {
 
 function selectPair(p) {
   curPair = p;
+  barSig = null;   // pair change → full rebuild on the next load
   updateChartTitle();
   document.querySelectorAll('#paperRows tr[data-pair]').forEach(tr =>
     tr.classList.toggle('sel', tr.dataset.pair === p));
@@ -1486,11 +1502,26 @@ document.getElementById('tbBar').addEventListener('click', e => {
   else { chainF = c.dataset.chain; pick('chain'); }
   renderPaperTable();
 });
-// a row IS the chart's pair selector
+// a row IS the chart's pair selector — and a manual pick PERSISTS
+// (owner: "if something is manually selected it should stay as that")
 document.getElementById('paperRows').addEventListener('click', e => {
   const tr = e.target.closest('tr[data-pair]');
-  if (tr) selectPair(tr.dataset.pair);
+  if (tr) {
+    localStorage.setItem('athena_pair', tr.dataset.pair);
+    selectPair(tr.dataset.pair);
+  }
 });
+
+// Boot default priority: stored manual pick → LATEST open trade's pair →
+// first universe pair. Never re-seeds once a pair exists.
+function seedChartPair(pairs) {
+  if (curPair || !pairs || !pairs.length) return;
+  if (!paperCache) return;   // wait — open trades pick first, not pairs[0]
+  const open = (paperCache && paperCache.open) || [];
+  const latest = open.slice().sort((a, b) =>
+    String(b.opened_ts || '').localeCompare(String(a.opened_ts || '')))[0];
+  selectPair(latest && latest.pair ? latest.pair : pairs[0]);
+}
 
 function renderMarkers() {
   if (!candleSeries || !paperCache) return;
@@ -1551,17 +1582,41 @@ async function loadBars() {
         `${timeframeLabel(tradeIv)} — config/chart.yaml must match the trade interval`;
     }
     // adaptive precision: a sub-penny mint must not render as "0.00"
-    const last = rows[rows.length - 1].close;
-    const prec = last >= 1000 ? 2 : last >= 1 ? 4 : last >= 0.01 ? 6 : 8;
-    candleSeries.applyOptions({ priceFormat:
-      { type: 'price', precision: prec, minMove: Math.pow(10, -prec) } });
-    candleSeries.setData(rows.map(r => ({
+    // INCREMENTAL: only a pair/interval change or a window slide (a new
+    // hourly bar shifts the300-bar window) rebuilds — otherwise just the
+    // FORMING bar updates in place. The old full setData every15s was
+    // the visible hitch (owner: "the self hosted chart is quite laggy").
+    const cand = rows.map(r => ({
       time: r.time, open: r.open, high: r.high, low: r.low, close: r.close,
-    })));
-    volSeries.setData(rows.map(r => ({
+    }));
+    const vol = rows.map(r => ({
       time: r.time, value: r.volume,
       color: r.close >= r.open ? 'rgba(63,185,111,.4)' : 'rgba(229,72,77,.4)',
-    })));
+    }));
+    const key = curPair + '|' + chartInterval;
+    const full = !barSig || barSig.key !== key || barSig.first !== rows[0].time;
+    if (full) {
+      const lastClose = rows[rows.length - 1].close;
+      const prec = lastClose >= 1000 ? 2 : lastClose >= 1 ? 4 : lastClose >= 0.01 ? 6 : 8;
+      candleSeries.applyOptions({ priceFormat:
+        { type: 'price', precision: prec, minMove: Math.pow(10, -prec) } });
+      candleSeries.setData(cand);
+      volSeries.setData(vol);
+    } else {
+      // any bars arrived since the last fetch (ascending order — LWC
+      // update() requires non-decreasing time), else just the live bar
+      const idx = rows.findIndex(r => r.time > barSig.last);
+      if (idx >= 0) {
+        for (let i = idx; i < rows.length; i++) {
+          candleSeries.update(cand[i]);
+          volSeries.update(vol[i]);
+        }
+      } else {
+        candleSeries.update(cand[cand.length - 1]);
+        volSeries.update(vol[vol.length - 1]);
+      }
+    }
+    barSig = { key, first: rows[0].time, last: rows[rows.length - 1].time };
     const src = curPair.includes('/') ? 'Kraken public OHLC' : 'GeckoTerminal hourly';
     document.getElementById('chartMeta').textContent =
       `${labelFor(curPair)} · ${chartInterval}min · ${rows.length} bars · source: ${src}`;
@@ -1705,10 +1760,9 @@ function renderStatus(s) {
     updateChartTitle();   // timeframe shown even when the pair doesn't change
     pairLabels = s.chart.pair_labels || {};
     tvSymbols = s.chart.tv_symbols || {};
-    // table rows are the pair selector now — seed the chart once, and
-    // re-seed if the current pair left the universe
-    const pairs = s.chart.pairs || [];
-    if (pairs.length && (!curPair || !pairs.includes(curPair))) selectPair(pairs[0]);
+    // table rows are the pair selector now — seed once: a stored manual
+    // selection wins, else the LATEST open trade, else the first pair
+    seedChartPair(s.chart.pairs || []);
   }
   const L = s.limits;
   statusCache = s;
@@ -1868,6 +1922,8 @@ async function loadPaper() {
   try {
     const p = await api('/api/paper');
     paperCache = p;
+    // open trades are known now — the chart default prefers the latest one
+    seedChartPair((statusCache && statusCache.chart && statusCache.chart.pairs) || []);
     cfgMeta = {};
     (p.configs || []).forEach(c => { cfgMeta[c.id] = { kind: c.kind, network: c.network }; });
     renderStrategies();   // live-strategy cards read paperCache (this may land after loadStrategies)
@@ -2265,6 +2321,14 @@ function renderProcesses() {
 }
 
 // ---------- copy pipeline (scorecard + mirror reports) ----------
+// fomo profile link — the row's handle is the profile path (copy.py
+// parses fomo.family/profile/{handle}); new tab, never hijacks the app
+function fomoLink(handle) {
+  if (!handle) return '–';
+  return `<a class="flink" href="https://fomo.family/profile/${encodeURIComponent(handle)}" ` +
+    `target="_blank" rel="noopener noreferrer" title="Open ${esc(handle)} on fomo">${esc(handle)}</a>`;
+}
+
 async function loadCopy() {
   try {
     const c = await api('/api/copy');
@@ -2279,12 +2343,37 @@ async function loadCopy() {
       <div class="card"><div class="k">owner handle</div><div class="v" style="font-size:15px">${rows.some(r => (r.handle || '').toLowerCase() === 'princeofegypt') ? 'in list' : 'not tracked there'}</div><div class="s">fomo.family: princeofegypt</div></div>
       <div class="card"><div class="k">last mirror</div><div class="v" style="font-size:13px">${c.mirror ? 'ran ✓' : 'never'}</div><div class="s">${c.mirror ? c.mirror.file.replace('mirror-', '').replace('.md', '') : 'copy --mirror'}</div></div>`;
     document.getElementById('copyTop').innerHTML = rows.length
-      ? rows.map((t, i) => `<tr><td class="ts">${i + 1}</td><td class="kind">${t.handle}</td>
+      ? rows.map((t, i) => `<tr><td class="ts">${i + 1}</td><td class="kind">${fomoLink(t.handle)}</td>
           <td>${t.win_rate ?? '?'}</td><td class="ts">${t.picks_done}/${t.picks_total}</td>
           <td>${t.trust}</td><td>${t.copy_roi_bot_pct ?? '–'}</td></tr>`).join('')
       : '<tr><td colspan="6" class="ts">no scorecard yet</td></tr>';
     document.getElementById('copyMirror').textContent = c.mirror ? c.mirror.head : '';
   } catch (e) { console.error('copy', e); }
+}
+
+// ---------- follows: the traders the owner actually follows ----------
+async function loadFollows() {
+  try {
+    const f = await api('/api/follows');
+    const rows = f.followers || [];
+    document.getElementById('followRows').innerHTML = rows.length
+      ? rows.map((r, i) => {
+          const pnl = r.pnl24h;
+          const pnlCls = pnl == null ? '' : (pnl >= 0 ? 'pos' : 'neg');
+          const pnlTxt = pnl == null ? '–'
+            : (pnl >= 0 ? '+' : '') + Number(pnl).toLocaleString(undefined, { maximumFractionDigits: 1 });
+          const vol = r.volume_usd == null ? '–'
+            : '$' + Number(r.volume_usd).toLocaleString(undefined, { maximumFractionDigits: 0 });
+          return `<tr><td class="ts">${i + 1}</td><td class="kind">${fomoLink(r.handle)}</td>` +
+            `<td class="${pnlCls}">${pnlTxt}</td>` +
+            `<td class="ts">${vol}</td>` +
+            `<td class="ts">${r.trades ?? '–'}</td>` +
+            `<td class="ts">${r.followers ?? '–'}${r.verified ? ' ✓' : ''}</td></tr>`;
+        }).join('')
+      : `<tr><td colspan="6" class="ts">${f.fetched_at
+          ? 'no follows cached yet'
+          : 'not fetched yet — the scout pass fills this (7-day cache)'}</td></tr>`;
+  } catch (e) { console.error('follows', e); }
 }
 
 // ---------- Scout view: the full hunter journal — live, paged, searchable
@@ -2431,6 +2520,7 @@ function showView(v) {
   if (v === 'hunter') loadScout();
   if (v === 'strategies') loadTrash();
   if (v === 'models') loadJudgment();
+  if (v === 'intel') loadFollows();
 }
 document.querySelectorAll('.nav-item').forEach(n => {
   n.addEventListener('click', () => showView(n.dataset.view));
@@ -2594,7 +2684,9 @@ function applyChartAppearance() {
   if (chart) { try {
     chart.applyOptions({
       grid: { vertLines: { color: g }, horzLines: { color: g } },
-      layout: { background: { color: t.bg }, textColor: t.chartText },
+      layout: { background: { color: t.bg }, textColor: t.chartText,
+        fontFamily: getComputedStyle(document.documentElement)
+          .getPropertyValue('--font-mono').trim() || undefined },
       rightPriceScale: { borderColor: t.grid },
       timeScale: { borderColor: t.grid },
     });
