@@ -1447,8 +1447,8 @@ async function loadBars() {
     if (!rows.length) { note.textContent = 'no bars yet — fetching…'; return; }
     note.textContent = '';
     if (chartInterval !== 60) {
-      note.textContent = `⚠ chart feed is ${timeframeLabel(chartInterval)} but every trade runs ` +
-        `on HOURLY bars (paper.rs interval=60) — keep config/chart.yaml at60`;
+      note.textContent = `⚠ chart feed is ${timeframeLabel(chartInterval)} but the paper engine ` +
+        `trades HOURLY (interval=60) — chart.yaml must match the trade interval`;
     }
     // adaptive precision: a sub-penny mint must not render as "0.00"
     const last = rows[rows.length - 1].close;

@@ -30,14 +30,20 @@ only** (M4). Memes are mathematically untradeable at $50 (M5 scale).
 | notify | on events | quiet hours + cooldowns; `data/notify.live` gates LIVE | `notify.rs` |
 | chat | on demand | mimo over the journal (read-only) | `chat.rs` |
 
-**One timeframe truth: HOURLY.** Every trade is taken and evaluated on
-hourly bar closes — paper.rs hardcodes `interval=60`, the meme lane
-fills on GeckoTerminal hourly candles, shadow/outcome grade against
-`interval=60`, and horizons (48h/12h) count hourly bars. The chart
-feed (`config/chart.yaml`) must stay `interval_minutes: 60`; if it
-ever drifts, the dashboard chart shows a ⚠ warning naming the
-mismatch instead of silently charting a different timeframe than the
-trades happened on. The chart title chip shows the active timeframe
+**Timeframe — phase1 = HOURLY, dynamic selection is the design.**
+Per DESIGN §14.3:1h is the primary timeframe for FIRST VALIDATION
+(today's state); the harness will extend to5m later and *the harness
+decides dynamically* (owner's words). That selector is NOT built yet
+— verified: no tf-selection code exists anywhere. Current reality:
+paper.rs evaluates/fills on hourly closes (interval=60 hardcoded),
+memes fill on GeckoTerminal hourly, shadow/outcome grade on60,
+horizons count hourly bars, chart feed (config/chart.yaml) =60. The
+storage layer is already multi-timeframe (`bars` keyed by
+(pair, interval, time)) so extending is a fetch + producer + selector
+problem, not a schema problem. The dashboard warns whenever the chart
+feed's interval ≠ the paper engine's actual trade interval, so the
+chart can never silently show a different timeframe than trades
+happen on. The title chip shows the active timeframe
 (`BTC/USD ·1h`).
 
 **NOT running (offline/manual/parked):** bench & sweep (run by hand),
