@@ -28,8 +28,11 @@ example — stays loose until confirmed, never hard-coded as spec.
 - **Rust-first.** Python only where it is legitimately better/faster/cleaner.
 - **API-first, user-friendly.** Every rule, variable, LLM, API key, source
   and toggle is set through the API and managed from the UI.
-- **LLM-driven jobs.** Each job runs on an LLM to start (strong model, to
-  prove autonomy), then is engineered down to a lower model per job.
+- **LLM-driven jobs** — **REVISED 2026-12-03** (owner: "keep LLM usage
+  limited to what genuinely needs that level of intelligence, bc its too
+  expensive and im running on emergency credits"): LLM only at genuine
+  judgment points, see **LLM policy** below. Within those points the
+  original plan stands: strong model to start, engineered down.
 - **Organized split** of the whole trading process, start to finish,
   including self-improvement.
 - **Kept:** dashboard look (themes, fonts, layout, toggle style).
@@ -90,10 +93,29 @@ Approved → trade. Rejected → trash. The loop may **never** write
 **TRASH** [FIRM] — every rejected strategy, trade, idea or fix goes here
 with its reason, kept for the future self-improvement loop. Queryable.
 
-**LLM per job** [FIRM] — strong model to start, then engineered down to the
-cheapest model that preserves behavior. Assignment lives in
-`config/models.yaml`, UI-managed. Provider policy: free cloud only (the
-standing brain rule).
+**LLM policy — REVISED 2026-12-03** (owner: *"keep LLM usage limited to
+what genuinely needs that level of intelligence, bc its too expensive and
+im running on emergency credits"*): **judgment points, not LLM-per-loop.**
+The four job loops are deterministic Rust; a model is invoked only at a
+judgment event. Borrowed directly from v1's proven call sites:
+
+| judgment point | borrows from v1 | cadence |
+|---|---|---|
+| `scout-assess` | memecoin prose assessor + source-point judging | per research pass |
+| `trade-decide` | world-knowledge read → decision datapoints | per candidate/event |
+| `exit-review` | `paper.rs llm_review` — may only EXIT, never open; failures = hold | per bar, open positions only |
+| `reflect` | `reflect.py` — bounded digest → rules/hypotheses only, every call audited | nightly |
+| `chat` | Ask Athena (`chat.rs`) | owner-driven |
+
+**Never calls a model:** loop ticks, threshold filters
+(`memecoin_rules.yaml`), the risk gate (pure math), fetches, bookkeeping,
+status.
+
+**Cost controls [FIRM]:** per-point model slots (cheap by default, strong
+only where genuinely needed); `daily_budget` per point — **unset/0 = no
+calls, fail closed**; judgments cached (never re-judge unchanged inputs);
+**every call persisted for audit AND counted against the budget**. Free
+cloud only.
 
 ## Manageability layer (all through API → UI) [FIRM]
 

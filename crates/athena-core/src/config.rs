@@ -142,6 +142,11 @@ pub struct JobModel {
     pub provider: String,
     #[serde(default)]
     pub model: String,
+    /// Hard daily cap of LLM calls at this judgment point.
+    /// **0 = unset = NO calls allowed (fail closed)** — cost is treated
+    /// like risk: owner, "too expensive, running on emergency credits".
+    #[serde(default)]
+    pub daily_budget: u32,
 }
 
 /// Which LLM runs which job. `jobs` overrides `default` per job id
@@ -194,9 +199,14 @@ mod tests {
 
     #[test]
     fn model_assignment_falls_back_to_default() {
-        let yaml = "default:\n  provider: openrouter\n  model: strong-model\njobs:\n  scout:\n    provider: openrouter\n    model: small-model\n";
+        let yaml = "default:\n  provider: openrouter\n  model: strong-model\njobs:\n  scout-assess:\n    provider: openrouter\n    model: small-model\n    daily_budget: 20\n";
         let m: ModelAssignments = serde_yaml::from_str(yaml).unwrap();
-        assert_eq!(m.for_job("scout").model, "small-model");
-        assert_eq!(m.for_job("trade").model, "strong-model");
+        assert_eq!(m.for_job("scout-assess").model, "small-model");
+        assert_eq!(m.for_job("scout-assess").daily_budget, 20);
+        // unset budget defaults to0 = fail closed (no calls without an
+        // explicit owner-set allowance)
+        let fallback = m.for_job("trade-decide");
+        assert_eq!(fallback.model, "strong-model");
+        assert_eq!(fallback.daily_budget, 0);
     }
 }

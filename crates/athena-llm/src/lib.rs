@@ -1,12 +1,17 @@
 //! Per-job LLM access (v2).
 //!
-//! Policy (owner, RESTART.md): every job runs on an LLM **to start** — a
-//! strong model, to prove the job is autonomous and intelligent — and is
-//! then engineered down to the lowest model that preserves the behavior.
-//! Which model runs which job lives in `config/models.yaml`, UI-managed.
+//! Policy (owner, revised 2026-12-03 — RESTART.md § LLM policy): the job
+//! loops are deterministic; a model is invoked ONLY at a judgment point
+//! (`scout-assess`, `trade-decide`, `exit-review`, `reflect`, `chat`).
+//! Cost is treated like risk: every point carries `daily_budget` —
+//! **unset/0 = no calls (fail closed)** — and every call is persisted for
+//! audit AND counted against that budget. Enforcement lands with
+//! `complete()`.
 //!
-//! Provider policy: free cloud only (the standing brain rule). Keys come
-//! from the UI-managed key store, never from code.
+//! Within the judgment points the original plan stands: strong model to
+//! start, then engineered down to the cheapest model that keeps the
+//! behavior. Provider policy: free cloud only. Keys come from the
+//! UI-managed key store, never from code.
 
 use athena_core::config::{JobModel, ModelAssignments};
 
