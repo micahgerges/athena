@@ -1438,6 +1438,32 @@ const kKind = id => (cfgMeta[id] && cfgMeta[id].kind)
 const kChain = id => kKind(id) === 'major' ? '—'
   : ((cfgMeta[id] && cfgMeta[id].network) || 'solana');
 
+// fomo-style identity for the paper table: the coin's REAL name, linked
+// to its explorer on whatever network it lives on (raw pair beside it;
+// majors have no chain → no link)
+function explorerUrl(pair, chain) {
+  if (chain === 'solana') return `https://solscan.io/token/${encodeURIComponent(pair)}`;
+  const evm = {
+    ethereum: 'https://etherscan.io/token/',
+    base: 'https://basescan.org/token/',
+    bsc: 'https://bscscan.com/token/',
+    optimism: 'https://optimistic.etherscan.io/token/',
+    polygon: 'https://polygonscan.com/token/',
+    arbitrum: 'https://arbiscan.io/token/',
+    linea: 'https://lineascan.build/token/',
+  };
+  return evm[chain] ? evm[chain] + encodeURIComponent(pair) : null;
+}
+
+function coinCell(pair, chain) {
+  const name = labelFor(pair);
+  const url = explorerUrl(pair, chain);
+  return url
+    ? `<a class="flink" href="${url}" target="_blank" rel="noopener noreferrer" ` +
+      `title="open on the ${esc(chain)} explorer">${esc(name)}</a>`
+    : esc(name);
+}
+
 function renderPaperTable() {
   const p = paperCache || {};
   const match = r => (kindF === 'all' || kKind(r.cfg_id) === kindF)
@@ -1448,13 +1474,13 @@ function renderPaperTable() {
   const now = Date.now();
   if (tbMode === 'open') {
     const rows = (p.open || []).filter(match);
-    head.innerHTML = '<tr><th>config</th><th>pair</th><th>kind</th><th>chain</th>' +
+    head.innerHTML = '<tr><th>coin</th><th>pair</th><th>kind</th><th>chain</th>' +
       '<th>qty</th><th>entry</th><th>now</th><th>unreal $</th><th>unreal %</th><th>age</th></tr>';
     body.innerHTML = rows.length ? rows.map(o => {
       const ageH = Math.floor((now - new Date(o.entry_bar).getTime()) / 36e5);
       return `<tr data-pair="${o.pair}" class="${sel(o.pair)}">` +
-        `<td class="kind">${o.cfg_id}</td>` +
-        `<td class="pair" title="${o.pair}">${labelFor(o.pair)}</td>` +
+        `<td class="kind" title="${o.cfg_id}">${coinCell(o.pair, kChain(o.cfg_id))}</td>` +
+        `<td class="pair" title="${o.pair}">${o.pair}</td>` +
         `<td class="ts">${kKind(o.cfg_id)}</td><td class="ts">${kChain(o.cfg_id)}</td>` +
         `<td class="ts">${Number(o.qty).toFixed(6)}</td>` +
         `<td>${num(o.entry_px)}</td>` +
@@ -1465,12 +1491,12 @@ function renderPaperTable() {
     }).join('') : '<tr><td colspan="10" class="ts">no open positions match</td></tr>';
   } else {
     const rows = (p.recent_trades || []).filter(match);
-    head.innerHTML = '<tr><th>config</th><th>pair</th><th>kind</th><th>chain</th>' +
+    head.innerHTML = '<tr><th>coin</th><th>pair</th><th>kind</th><th>chain</th>' +
       '<th>opened</th><th>closed</th><th>net</th><th>reason</th><th>equity</th></tr>';
     body.innerHTML = rows.length ? rows.map(t =>
       `<tr data-pair="${t.pair}" class="${sel(t.pair)}">` +
-      `<td class="kind">${t.cfg_id}</td>` +
-      `<td class="pair" title="${t.pair}">${labelFor(t.pair)}</td>` +
+      `<td class="kind" title="${t.cfg_id}">${coinCell(t.pair, kChain(t.cfg_id))}</td>` +
+      `<td class="pair" title="${t.pair}">${t.pair}</td>` +
       `<td class="ts">${kKind(t.cfg_id)}</td><td class="ts">${kChain(t.cfg_id)}</td>` +
       `<td class="ts">${(t.opened || '').slice(5, 16)}</td>` +
       `<td class="ts">${(t.closed || '').slice(5, 16)}</td>` +
