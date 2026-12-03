@@ -24,6 +24,12 @@ struct AgentCfg {
     enabled: bool,
     #[serde(default = "interval_default")]
     interval_secs: u64,
+    /// fomo top-traders scorecard refresh (the Intel table) — the scout
+    /// job runs it automatically (owner: "not something i have to
+    /// manually run"). Default6h: the leaderboard moves slowly and the
+    /// scrape should stay polite.
+    #[serde(default = "copy_fetch_default")]
+    copy_fetch_interval_secs: u64,
 }
 
 fn enabled_default() -> bool {
@@ -31,6 +37,9 @@ fn enabled_default() -> bool {
 }
 fn interval_default() -> u64 {
     600
+}
+fn copy_fetch_default() -> u64 {
+    21600
 }
 
 fn now_epoch() -> u64 {
@@ -44,22 +53,30 @@ fn parse_cfg(raw: &str) -> AgentCfg {
     serde_yaml::from_str(raw).unwrap_or(AgentCfg {
         enabled: enabled_default(),
         interval_secs: interval_default(),
+        copy_fetch_interval_secs: copy_fetch_default(),
     })
 }
 
-fn load_state(data_dir: &Path) -> u64 {
-    fs::read_to_string(data_dir.join("agent_state.json"))
+/// Epoch state file (last run) — path-based so the hunt and the intel
+/// refresh keep separate clocks.
+fn load_epoch(path: &Path) -> u64 {
+    fs::read_to_string(path)
         .ok()
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
         .and_then(|v| v.get("last_epoch").and_then(|e| e.as_u64()))
         .unwrap_or(0)
 }
 
+fn save_epoch(path: &Path, last: u64) {
+    let _ = fs::write(path, json!({ "last_epoch": last }).to_string());
+}
+
+fn load_state(data_dir: &Path) -> u64 {
+    load_epoch(&data_dir.join("agent_state.json"))
+}
+
 fn save_state(data_dir: &Path, last: u64) {
-    let _ = fs::write(
-        data_dir.join("agent_state.json"),
-        json!({ "last_epoch": last }).to_string(),
-    );
+    save_epoch(&data_dir.join("agent_state.json"), last);
 }
 
 fn due(now: u64, last: u64, interval: u64) -> bool {
@@ -77,6 +94,7 @@ pub fn schedule_note(config_dir: &Path, data_dir: &Path) -> String {
         Err(_) => AgentCfg {
             enabled: enabled_default(),
             interval_secs: interval_default(),
+            copy_fetch_interval_secs: copy_fetch_default(),
         },
     };
     if !cfg.enabled {
@@ -103,6 +121,104 @@ pub fn schedule_note(config_dir: &Path, data_dir: &Path) -> String {
     }
 }
 
+/// Intel refresh: the fomo top-traders scorecard (the Intel tab's main
+/// table). Due-gated by `agent.yaml → copy_fetch_interval_secs` (6h) —
+/// the SCOUT job owns it so nothing is ever fetched "by hand"
+/// (owner: "make the intel tables live … not something i have to
+/// manually run"). Marked BEFORE launch: a crash cannot cause a retry
+/// storm, and the next due window is simply skipped forward.
+pub fn maybe_refresh_intel(config_dir: &Path, data_dir: &Path) -> Vec<String> {
+    let cfg = match fs::read_to_string(config_dir.join("agent.yaml")) {
+        Ok(raw) => parse_cfg(&raw),
+        Err(_) => AgentCfg {
+            enabled: enabled_default(),
+            interval_secs: interval_default(),
+            copy_fetch_interval_secs: copy_fetch_default(),
+        },
+    };
+    if !cfg.enabled {
+        return vec![];
+    }
+    let state_path = data_dir.join("copy/.fetch_state.json");
+    let now = now_epoch();
+    if !intel_due(cfg.copy_fetch_interval_secs, load_epoch(&state_path), now) {
+        return vec![];
+    }
+    save_epoch(&state_path, now);
+    let dd = data_dir.to_path_buf();
+    std::thread::spawn(move || run_copy_fetch(&dd));
+    vec!["intel refresh launched (fomo top-traders scorecard)".into()]
+}
+
+fn intel_due(interval: u64, last: u64, now: u64) -> bool {
+    now.saturating_sub(last) >= interval.max(600)
+}
+
+fn run_copy_fetch(data_dir: &Path) {
+    let cmd = std::process::Command::new("python")
+        .args(["-m", "athena_research", "copy"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let child = match cmd {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("[intel] spawn failed: {e}");
+            journal_error(data_dir, &format!("intel fetch failed: {e}"));
+            return;
+        }
+    };
+    let (ok, out, err) = wait_capture(child, Duration::from_secs(300));
+    // the scorecard table → console (the hunt's own narration stays SCOUT-prefixed)
+    for line in out.lines() {
+        if !line.trim().is_empty() {
+            println!("[intel] {line}");
+        }
+    }
+    if !ok {
+        let tail: String = err
+            .lines()
+            .rev()
+            .take(4)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join(" | ");
+        eprintln!("[intel] fetch failed: {tail}");
+        journal_error(data_dir, &format!("intel fetch failed: {tail}"));
+    }
+}
+
+/// Wait for a child up to `timeout` (killing it past that), then capture
+/// stdout/stderr. Shared by the hunt pass and the intel refresh.
+fn wait_capture(mut child: std::process::Child, timeout: Duration) -> (bool, String, String) {
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Some(st),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                std::thread::sleep(Duration::from_secs(2));
+            }
+            Err(_) => break None,
+        }
+    };
+    let mut stdout = String::new();
+    let mut stderr = String::new();
+    if let Some(mut o) = child.stdout.take() {
+        let _ = o.read_to_string(&mut stdout);
+    }
+    if let Some(mut e) = child.stderr.take() {
+        let _ = e.read_to_string(&mut stderr);
+    }
+    (status.map(|s| s.success()).unwrap_or(false), stdout, stderr)
+}
+
 /// Heartbeat hook. Returns immediate events only (launch/failure notes) —
 /// the actual SCOUT lines are printed and journaled by the spawned thread.
 pub fn maybe_tick(config_dir: &Path, data_dir: &Path) -> Vec<String> {
@@ -111,6 +227,7 @@ pub fn maybe_tick(config_dir: &Path, data_dir: &Path) -> Vec<String> {
         Err(_) => AgentCfg {
             enabled: enabled_default(),
             interval_secs: interval_default(),
+            copy_fetch_interval_secs: copy_fetch_default(),
         },
     };
     if !cfg.enabled {
@@ -152,7 +269,7 @@ fn run_pass(config_dir: &Path, data_dir: &Path) {
         .stderr(Stdio::piped())
         .spawn();
 
-    let mut child = match cmd {
+    let child = match cmd {
         Ok(c) => c,
         Err(e) => {
             eprintln!("[scout] spawn failed: {e}");
@@ -161,35 +278,7 @@ fn run_pass(config_dir: &Path, data_dir: &Path) {
         }
     };
 
-    let deadline = Instant::now() + RUN_TIMEOUT;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(st)) => break Some(st),
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break None;
-                }
-                std::thread::sleep(Duration::from_secs(2));
-            }
-            Err(e) => {
-                eprintln!("[scout] wait error: {e}");
-                break None;
-            }
-        }
-    };
-
-    let mut stdout = String::new();
-    let mut stderr = String::new();
-    if let Some(mut o) = child.stdout.take() {
-        let _ = o.read_to_string(&mut stdout);
-    }
-    if let Some(mut e) = child.stderr.take() {
-        let _ = e.read_to_string(&mut stderr);
-    }
-
-    let ok = status.map(|s| s.success()).unwrap_or(false);
+    let (ok, stdout, stderr) = wait_capture(child, RUN_TIMEOUT);
     if !ok {
         let tail: String = stderr
             .lines()
@@ -237,11 +326,21 @@ mod tests {
     #[test]
     fn cfg_defaults_when_missing_or_junk() {
         let c = parse_cfg("");
-        assert!(c.enabled && c.interval_secs == 600);
+        assert!(c.enabled && c.interval_secs == 600 && c.copy_fetch_interval_secs == 21600);
         let c = parse_cfg(":::not yaml");
-        assert!(c.enabled && c.interval_secs == 600);
-        let c = parse_cfg("enabled: false\ninterval_secs: 120\n");
-        assert!(!c.enabled && c.interval_secs == 120);
+        assert!(c.enabled && c.interval_secs == 600 && c.copy_fetch_interval_secs == 21600);
+        let c = parse_cfg("enabled: false\ninterval_secs: 120\ncopy_fetch_interval_secs: 600\n");
+        assert!(!c.enabled && c.interval_secs == 120 && c.copy_fetch_interval_secs == 600);
+    }
+
+    #[test]
+    fn intel_due_gate_and_floor() {
+        assert!(intel_due(21600, 0, 100_000));        // never ran → due
+        assert!(!intel_due(21600, 99_000, 100_000));  // fresh → not due
+        assert!(!intel_due(21600, 100_000, 100_000)); // same second → not due
+        assert!(intel_due(600, 0, 600));              // floor: interval hits it
+        assert!(!intel_due(1, 999, 1_000));           // silly interval →600s floor
+        assert!(intel_due(1, 0, 600));
     }
 
     #[test]

@@ -17,12 +17,20 @@ safety_fail_cooldown_mins: 360  # don't re-veto the same coin every pass —
 assess_posture: balanced
 
 # Social layer — what HIS people are trading (fomoapi.io, TTL-cached):
-# follows pulled weekly, positions of the TOP-K most profitable follows
-# daily, FOMO trending board every 6h (ETag → 304 pulls are free).
+# follows pulled DAILY (owner: "actively check for my following" —
+# ~30k credits/month of the250k free tier), positions of the TOP-K most
+# profitable follows twice daily, FOMO trending board every6h (ETag →
+# 304 pulls are free). The top-traders scorecard refreshes on its own
+# clock: copy_fetch_interval_secs below.
 fomo:
   enabled: true
   handle: princeofegypt
   positions_top_k: 10
-  follows_ttl_days: 7
+  follows_ttl_days: 1
   positions_ttl_hours: 12
   trending_ttl_hours: 1   # fresh trending board hourly (ETag304s are free)
+
+# Intel tab auto-refresh: fomo top-traders scorecard (leaderboard
+# scrape). Slow-moving data + a polite6h default; the scout job owns
+# the schedule — never fetched by hand.
+copy_fetch_interval_secs: 21600

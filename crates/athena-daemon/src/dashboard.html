@@ -825,6 +825,7 @@ try {
     <thead><tr><th>#</th><th>trader</th><th>pnl24h</th><th>volume</th><th>trades</th><th>followers</th></tr></thead>
     <tbody id="followRows"><tr><td colspan="6" class="ts">loading…</td></tr></tbody>
   </table>
+  <div class="ls-head" id="mirrorLbl">Last copy replay <span class="dim" style="font-weight:400">· what-if: past signals from followed traders replayed through the safety + cost model — a simulation, not live trades</span></div>
   <pre id="copyMirror" style="background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:12px;overflow-x:auto;margin-top:8px;white-space:pre-wrap"></pre>
   </section>
 
@@ -2345,7 +2346,7 @@ async function loadCopy() {
     copyFetchedAt = c.fetched_at || null;
     document.getElementById('copyMeta').textContent = c.fetched_at
       ? `scorecard ${String(c.fetched_at).slice(0, 10)} · ${c.total} tracked`
-      : 'no scorecard yet — run: copy --fetch';
+      : 'no scorecard yet — the scout job fetches it automatically';
     const rows = c.traders || [];
     if (ownerHandle === null) await refreshOwnerHandle();
     const oh = ownerHandle;
@@ -2477,6 +2478,7 @@ async function refresh() {
     renderStatus(s); renderFeed(ev);
     loadRoster(); loadPaper(); loadCopy(); loadStrategies(); loadJobs(); // own try/catch inside — never fails the refresh
     if (currentView === 'hunter') loadScout();   // live journal only while watched
+    if (currentView === 'intel') loadFollows();  // follows refresh live too
     renderProcesses();   // uses whatever the loaders have cached (refreshes next tick)
   } catch (e) {
     const dot = document.getElementById('statusDot');

@@ -246,6 +246,10 @@ fn tick(app: &App, id: &str) -> (JobState, String) {
                         for ev in scout::maybe_tick(&app.config_dir, &app.data_dir) {
                             println!("[scout] {ev}");
                         }
+                        // the Intel tables refresh themselves too (6h)
+                        for ev in scout::maybe_refresh_intel(&app.config_dir, &app.data_dir) {
+                            println!("[intel] {ev}");
+                        }
                     }
                     let mut detail = format!(
                         "targets: [{listed}] · {n} sources · {}",
