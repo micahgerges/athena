@@ -739,11 +739,18 @@ async fn h_producers(State(app): State<Arc<App>>) -> impl IntoResponse {
     }
 
     // runtime brains first: mimo is an AI instance but never a ledger
-    // producer — it lives here so the Models tab lists EVERY model
+    // producer — it lives here so the Models tab lists EVERY model.
+    // The model name is read LIVE (settings store > env > .env) so this
+    // line can never go stale again — it used to claim a hard-coded
+    // upstream that no longer matches .env (owner: "correct it yes").
+    let llm_model = {
+        let (m, _) = effective_key("LLM_MODEL", &load_keys(&app));
+        if m.is_empty() { "not set".to_string() } else { m }
+    };
     let mut out: Vec<serde_json::Value> = vec![json!({
         "id": "mimo",
         "role": "llm",
-        "purpose": "System 2 brain (via simurg proxy, glm-5.3-flash upstream) — Ask Athena chat · nightly reflection · memecoin prose assessor · exit review · typed world-knowledge read that feeds Laya",
+        "purpose": format!("System 2 brain ({llm_model} via simurg proxy) — Ask Athena chat · nightly reflection · memecoin prose assessor · exit review · typed world-knowledge read that feeds Laya"),
         "status": "active",
         "runs": "—",
         "best_dsr": Value::Null,
