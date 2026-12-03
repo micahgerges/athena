@@ -707,6 +707,7 @@ try {
   </section>
 
   <section class="view" id="view-trading" data-title="Trading">
+  <div id="jobSlot-trade" class="job-slot">–</div>
   <div class="limits" id="toolsBar" style="display:none;margin-bottom:8px">
     <span class="chip" style="border:none;background:transparent;color:var(--dim)">draw:</span>
     <span class="chip click" data-tool="ray">trend</span>
@@ -733,6 +734,7 @@ try {
 
   <h2>Paper trading</h2>
   <div class="grid" id="paperCards"><div class="card"><div class="v">–</div></div></div>
+  <div class="grid" id="paperStats" style="margin-top:8px"><div class="card"><div class="v">–</div></div></div>
   <div class="controls" style="margin-top:8px" id="tbBar">
     <span class="chip click active" data-tb="open" id="tbOpen">open</span>
     <span class="chip click" data-tb="closed" id="tbClosed">closed</span>
@@ -747,8 +749,6 @@ try {
     <thead id="tbHead"></thead>
     <tbody id="paperRows"><tr><td colspan="10" class="ts">loading…</td></tr></tbody>
   </table>
-  <div class="grid" id="paperStats" style="margin-top:8px"><div class="card"><div class="v">–</div></div></div>
-  <div id="jobSlot-trade" class="job-slot">–</div>
   </section>
 
   <section class="view" id="view-hunter" data-title="Scout">

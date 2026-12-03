@@ -710,8 +710,9 @@ impl PaperStore {
     }
 
     /// Closed-trade aggregates for the dashboard trade report — computed
-    /// over the WHOLE trades table (recent_trades only shows the last 8,
-    /// so win-rate/expectancy must not be derived from that slice).
+    /// over the WHOLE trades table (the table is served in full too, so
+    /// win-rate and rows always agree — owner: "theres been36 trades but
+    /// its only showing8").
     pub fn trade_stats(&self) -> serde_json::Value {
         let agg = self.conn.query_row(
             "SELECT COUNT(*),
@@ -1374,7 +1375,9 @@ pub fn status_payload(data_dir: &Path, cfg_file: &PaperFile) -> serde_json::Valu
                     "label": c.label, "kind": c.kind, "network": c.network
                 })).collect::<Vec<_>>(),
                 "open": open_detail,
-                "recent_trades": s.recent_trades(8),
+                // the WHOLE closed history — the table renders every row
+                // (the old LIMIT8 hid trades the stats were counting)
+                "recent_trades": s.recent_trades(u32::MAX),
                 "trade_stats": s.trade_stats(),
                 "day_change": round2(day_change),
                 // newest bar across ALL configs (per-cfg cursors — the old
