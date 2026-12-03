@@ -43,10 +43,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     runtime.spawn_all();
 
     let listener = tokio::net::TcpListener::bind(&cli.bind).await?;
-    println!(
-        "[athena-v2] api + jobs on http://{} (localhost-only until auth)",
-        cli.bind
-    );
+    println!("[athena-v2] api + jobs on http://{}", cli.bind);
     axum::serve(listener, athena_api::router(state)).await?;
     Ok(())
 }

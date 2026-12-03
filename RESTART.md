@@ -5,8 +5,10 @@ Labels: **[FIRM]** = stated definitively, built exactly. **[DIR]** = direction /
 example — stays loose until confirmed, never hard-coded as spec.
 
 > **Status:** v2 daemon (`athena-v2`) runs beside v1 at
-> `127.0.0.1:7789` — THE API + all four job loops live and ticking
-> (localhost-only until auth lands). v1 keeps trading paper untouched.
+> `http://192.168.0.100:7789` — THE API + all four job loops live and
+> ticking. **No auth yet** — auth middleware (v1 session pattern) is the
+> very next task before anything else changes. v1 keeps trading paper
+> untouched.
 
 ## Working rules (from the restart conversation)
 
