@@ -11,7 +11,6 @@ members = [
     "crates/athena-scout",
     "crates/athena-trade",
     "crates/athena-strategies",
-    "crates/athena-trash",
     "crates/athena-llm",
     "crates/athena-venues",
 ]
@@ -27,7 +26,6 @@ athena-core = { path = "crates/athena-core" }
 athena-risk = { path = "crates/athena-risk" }
 athena-journal = { path = "crates/athena-journal" }
 athena-scout = { path = "crates/athena-scout" }
-athena-trash = { path = "crates/athena-trash" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

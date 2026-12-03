@@ -796,20 +796,6 @@ try {
     <div class="se-mark">Your strategies live here</div>
     <div class="dim">Press New to paste a reel or a study — tag it, review it any time.</div>
   </div>
-  <div id="jobSlot-trash" class="job-slot">–</div>
-  <div class="ls-head">Trash <span class="dim" style="font-weight:400">· every reasoned rejection — kept for the self-improvement loop</span></div>
-  <div class="controls" id="trashChips" style="margin-bottom:8px">
-    <span class="chip click active" data-kind="">All</span>
-    <span class="chip click" data-kind="Strategy">Strategies</span>
-    <span class="chip click" data-kind="Trade">Trades</span>
-    <span class="chip click" data-kind="Idea">Ideas</span>
-    <span class="chip click" data-kind="Fix">Fixes</span>
-    <span class="chip click" data-kind="Candidate">Candidates</span>
-  </div>
-  <table>
-    <thead><tr><th>kind</th><th>subject</th><th>why</th><th>decided by</th><th>when</th></tr></thead>
-    <tbody id="trashRows"><tr><td colspan="5" class="ts">loading…</td></tr></tbody>
-  </table>
   </section>
 
   <section class="view" id="view-intel" data-title="Copy pipeline">
@@ -2541,7 +2527,6 @@ function showView(v) {
   }
   // v2 panels load on entry (config reads — not part of the5s heartbeat)
   if (v === 'hunter') loadScout();
-  if (v === 'strategies') loadTrash();
   if (v === 'intel') loadFollows();
 }
 document.querySelectorAll('.nav-item').forEach(n => {
@@ -2935,12 +2920,12 @@ async function doLogin() {
   }
 }
 // ---------- v2 pipeline (RESTART.md): jobs, categories, sources,
-// candidates, trash. Plain English, no jargon.
+// candidates. Plain English, no jargon.
 // (HTML escaping reuses the existing esc() helper.)
-let catTree = null, srcReg = null, trashKind = '';
+let catTree = null, srcReg = null;
 
 const JOB_LABELS = { scout: 'Scout', trade: 'Analysis / trade',
-  strategies: 'Strategies', trash: 'Trash' };
+  strategies: 'Strategies' };
 
 async function loadJobs() {
   try {
@@ -3051,31 +3036,6 @@ document.getElementById('srcPanel').addEventListener('click', ev => {
   src.enabled = !src.enabled;
   saveSrcs();
 });
-
-// ---- trash (every reasoned rejection) ----
-async function loadTrash() {
-  try {
-    const q = trashKind ? `?kind=${encodeURIComponent(trashKind)}` : '';
-    const rows = await api('/api/trash' + q);
-    document.getElementById('trashRows').innerHTML = rows.length
-      ? rows.map(r => {
-          const when = r.ts ? new Date(r.ts).toLocaleString() : '';
-          return `<tr><td class="kind">${esc(r.kind)}</td><td>${esc(r.subject_id)}</td>` +
-            `<td>${esc(r.reason)}</td><td class="ts">${esc(r.decided_by)}</td>` +
-            `<td class="ts">${when}</td></tr>`;
-        }).join('')
-      : '<tr><td colspan="5" class="ts">nothing rejected yet</td></tr>';
-  } catch (e) { console.error('trash', e); }
-}
-
-document.getElementById('trashChips').addEventListener('click', ev => {
-  const c = ev.target.closest('.chip'); if (!c) return;
-  document.querySelectorAll('#trashChips .chip')
-    .forEach(x => x.classList.toggle('active', x === c));
-  trashKind = c.dataset.kind || '';
-  loadTrash();
-});
-
 
 // ---- risk envelope (Settings → Risk): the owner's absolute limits ----
 let riskCfg = null;

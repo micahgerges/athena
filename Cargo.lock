@@ -98,7 +98,6 @@ dependencies = [
  "athena-journal",
  "athena-risk",
  "athena-scout",
- "athena-trash",
  "axum",
  "chrono",
  "chrono-tz",
@@ -162,15 +161,6 @@ version = "0.1.0"
 dependencies = [
  "athena-core",
  "athena-risk",
-]
-
-[[package]]
-name = "athena-trash"
-version = "0.1.0"
-dependencies = [
- "athena-core",
- "chrono",
- "serde_json",
 ]
 
 [[package]]

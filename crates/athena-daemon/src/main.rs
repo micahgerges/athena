@@ -14,7 +14,7 @@ mod summary;
 mod auth;
 mod secrets;
 mod strategies;
-mod jobs; // v2: the four job loops (RESTART.md)
+mod jobs; // v2: the three job loops (RESTART.md)
 mod v2; // v2: UI-manageable config + job/trash/candidates routes
 use auth::*;
 use secrets::*;
@@ -22,10 +22,9 @@ use strategies::*;
 
 use anyhow::{bail, Context, Result};
 use athena_core::config::{CategoryTree, SourceRegistry};
-use athena_core::{Candidate, JobState, JobStatus, Rejection, RejectionKind};
+use athena_core::{Candidate, JobState, JobStatus};
 use athena_journal::Journal;
 use athena_risk::{KillSwitch, RiskConfig, RiskState};
-use athena_trash::TrashLog;
 use axum::{
     extract::{Query, State},
     http::{HeaderMap, StatusCode},
@@ -231,7 +230,7 @@ struct App {
     sessions: Mutex<HashMap<String, Instant>>,
     /// login brute-force throttle
     login_fails: Mutex<LoginFails>,
-    // ---- v2 (RESTART.md): four job boxes + UI-manageable config ----
+    // ---- v2 (RESTART.md): three job boxes + UI-manageable config ----
     /// live job status — written by the loops in `jobs.rs`, read by
     /// `/api/jobs`
     jobs: RwLock<HashMap<String, JobStatus>>,
@@ -240,8 +239,6 @@ struct App {
     /// qualified candidates queued for trade (JSONL-persisted)
     candidates: RwLock<Vec<Candidate>>,
     candidates_path: PathBuf,
-    /// append-only reasoned-rejection log (TRASH)
-    trash: TrashLog,
 }
 
 #[derive(Default)]
@@ -252,7 +249,7 @@ struct LoginFails {
 
 /// The v2 fields, built the same way everywhere App is constructed
 /// (serve, heartbeat, tests): seeded job registry, pause flags, the
-/// rehydrated candidate queue, and the trash log — all under `data/v2/`.
+/// rehydrated candidate queue — all under `data/v2/`.
 fn build_v2(
     data_dir: &Path,
 ) -> (
@@ -260,7 +257,6 @@ fn build_v2(
     HashMap<String, Arc<AtomicBool>>,
     RwLock<Vec<Candidate>>,
     PathBuf,
-    TrashLog,
 ) {
     let mut jobs = HashMap::new();
     let mut controls = HashMap::new();
@@ -276,8 +272,7 @@ fn build_v2(
         );
         controls.insert(id.to_string(), Arc::new(AtomicBool::new(false)));
     }
-    let v2dir = data_dir.join("v2");
-    let candidates_path = v2dir.join("candidates.jsonl");
+    let candidates_path = data_dir.join("v2/candidates.jsonl");
     // Restart-safe: rehydrate whatever the last run queued.
     let candidates = v2::load_jsonl(&candidates_path);
     (
@@ -285,7 +280,6 @@ fn build_v2(
         controls,
         RwLock::new(candidates),
         candidates_path,
-        TrashLog::new(v2dir.join("trash.jsonl")),
     )
 }
 
@@ -293,7 +287,7 @@ fn build_v2(
 fn build_app(config_dir: PathBuf, data_dir: PathBuf) -> App {
     let token = resolve_token();
     let sessions = Mutex::new(load_sessions(&data_dir));
-    let (jobs, controls, candidates, candidates_path, trash) = build_v2(&data_dir);
+    let (jobs, controls, candidates, candidates_path) = build_v2(&data_dir);
     App {
         config_dir,
         data_dir,
@@ -304,7 +298,6 @@ fn build_app(config_dir: PathBuf, data_dir: PathBuf) -> App {
         controls,
         candidates,
         candidates_path,
-        trash,
     }
 }
 
@@ -916,14 +909,13 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/login", post(h_login))
         .route("/api/logout", post(h_logout))
         .route("/api/auth", get(h_auth))
-        // ---- v2: UI-manageable config + the four job boxes (RESTART.md).
+        // ---- v2: UI-manageable config + the three job boxes (RESTART.md).
         // Everything below inherits auth_gate via the router-wide .layer.
         .route("/api/categories", get(v2::get_categories).put(v2::put_categories))
         .route("/api/sources", get(v2::get_sources).put(v2::put_sources))
         .route("/api/jobs", get(v2::get_jobs))
         .route("/api/jobs/{id}/pause", post(v2::pause_job))
         .route("/api/jobs/{id}/resume", post(v2::resume_job))
-        .route("/api/trash", get(v2::get_trash).post(v2::post_trash))
         .route("/api/candidates", get(v2::get_candidates).post(v2::post_candidate))
         .route("/vendor/lightweight-charts.js", get(h_chart_lib))
         .route("/vendor/klinecharts.js", get(h_kline_lib))

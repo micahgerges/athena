@@ -1,6 +1,10 @@
-//! The four job loops — one process, four boxes, nothing in between
+//! The three job loops — one process, three boxes, nothing in between
 //! (RESTART.md). Each loop ticks on its own interval, honors its pause
 //! flag, and writes honest status the API serves at `/api/jobs`.
+//!
+//! Rejections are NOT a fourth box — they're a philosophy: every box
+//! tags what it rejects with a reason in its OWN record (scout's journal
+//! already does this perfectly: status + the judge's reasons).
 //!
 //! The brains (LLM loops, source fetchers, decision engine, execution)
 //! attach to these loops next; the skeleton's job is to be truthful about
@@ -8,10 +12,10 @@
 
 use super::*;
 
-/// The four job boxes, in pipeline order.
-pub(crate) const JOB_IDS: [&str; 4] = ["scout", "trade", "strategies", "trash"];
+/// The three job boxes, in pipeline order.
+pub(crate) const JOB_IDS: [&str; 3] = ["scout", "trade", "strategies"];
 
-/// Spawn all four loops beside the heartbeat (serve mode only).
+/// Spawn all three loops beside the heartbeat (serve mode only).
 pub fn spawn_all(app: Arc<App>, interval_secs: u64) {
     let interval = Duration::from_secs(interval_secs.max(1));
     for id in JOB_IDS {
@@ -103,7 +107,6 @@ fn mirror_judgments(app: &App) -> String {
     let consumed = complete.len() as u64;
 
     let mut queued = 0usize;
-    let mut trashed = 0usize;
     for line in complete.lines().filter(|l| !l.trim().is_empty()) {
         let Ok(row) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
@@ -174,23 +177,8 @@ fn mirror_judgments(app: &App) -> String {
                 });
                 queued += 1;
             }
-            "assessed_reject" => {
-                let rej = Rejection {
-                    id: format!("cand-{mint}-{ts}"),
-                    kind: RejectionKind::Candidate,
-                    subject_id: symbol,
-                    reason: if reasons.is_empty() {
-                        "assessed reject (no reasons given)".to_string()
-                    } else {
-                        reasons
-                    },
-                    decided_by: "scout-assess".into(),
-                    ts: found_at,
-                };
-                if app.trash.record(&rej).is_ok() {
-                    trashed += 1;
-                }
-            }
+            // assessed_reject: consumed only — the journal IS the record
+            // (status + reasons already there; no separate trash store)
             _ => {}
         }
     }
@@ -204,18 +192,10 @@ fn mirror_judgments(app: &App) -> String {
         json!({ "offset": offset + consumed }).to_string(),
     );
 
-    match (queued, trashed) {
-        (0, 0) => String::new(),
-        (q, t) => {
-            let mut s = String::new();
-            if q > 0 {
-                s.push_str(&format!(" · +{q} queued"));
-            }
-            if t > 0 {
-                s.push_str(&format!(" · +{t} trashed"));
-            }
-            s
-        }
+    if queued == 0 {
+        String::new()
+    } else {
+        format!(" · +{queued} queued")
     }
 }
 
@@ -294,11 +274,6 @@ fn tick(app: &App, id: &str) -> (JobState, String) {
             JobState::Running,
             "idle · test matrix + self-improvement loop next (python island: research/)".into(),
         ),
-        // TRASH: its own log length is the honest heartbeat.
-        "trash" => match app.trash.count() {
-            Ok(n) => (JobState::Running, format!("{n} rejections logged")),
-            Err(e) => (JobState::Error, e),
-        },
         _ => (JobState::Error, format!("unknown job `{id}`")),
     }
 }
@@ -358,14 +333,6 @@ mod tests {
     }
 
     #[test]
-    fn trash_tick_reports_its_log_length() {
-        let app = test_app("trashlog");
-        let (st, detail) = tick(&app, "trash");
-        assert_eq!(st, JobState::Running);
-        assert!(detail.contains("0 rejections"));
-    }
-
-    #[test]
     fn missing_config_surfaces_as_error_not_panic() {
         let app = test_app("missing"); // test_app writes no config files
         let (st, detail) = tick(&app, "scout");
@@ -379,7 +346,7 @@ mod tests {
         fs::create_dir_all(app.data_dir.join("copy")).unwrap();
         let take = r#"{"status":"assessed_take","mint":"MINT1","symbol":"AAA","name":"Aaa","ts_unix":1796000000,"fomo_board_rank":3,"assessment":{"reasons":["good volume"]}}"#;
         let rej = r#"{"status":"assessed_reject","mint":"MINT2","symbol":"BBB","ts_unix":1796000001,"assessment":{"reasons":["no edge","thin liquidity"]}}"#;
-        let safety = r#"{"status":"safety_fail","mint":"MINT3"}"#; // stays out of trash
+        let safety = r#"{"status":"safety_fail","mint":"MINT3"}"#; // consumed, never queued
         fs::write(
             app.data_dir.join("copy/candidates.jsonl"),
             format!("{take}\n{rej}\n{safety}\n"),
@@ -388,7 +355,9 @@ mod tests {
 
         let note = mirror_judgments(&app);
         assert!(note.contains("+1 queued"), "note: {note}");
-        assert!(note.contains("+1 trashed"), "note: {note}");
+        // the reject row is consumed but NOT re-queued — the journal is
+        // the rejection's record (status + reasons), no separate store
+        assert!(!note.contains("trashed"), "note: {note}");
 
         let c = app.candidates.read().unwrap();
         assert_eq!(c.len(), 1);
@@ -396,15 +365,10 @@ mod tests {
         assert_eq!(c[0].source_ids, vec!["fomo-family".to_string()]);
         assert!(c[0].summary.contains("good volume"));
         drop(c);
-        let t = app.trash.list().unwrap();
-        assert_eq!(t.len(), 1);
-        assert_eq!(t[0].kind, RejectionKind::Candidate);
-        assert!(t[0].reason.contains("thin liquidity"));
 
         // nothing new → no note, no duplicates
         assert_eq!(mirror_judgments(&app), "");
         assert_eq!(app.candidates.read().unwrap().len(), 1);
-        assert_eq!(app.trash.list().unwrap().len(), 1);
 
         // a trailing partial line waits for its newline, then lands
         use std::io::Write;

@@ -14,7 +14,6 @@ athena-core.workspace = true
 athena-risk.workspace = true
 athena-journal.workspace = true
 athena-scout.workspace = true
-athena-trash.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true

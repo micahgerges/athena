@@ -141,32 +141,10 @@ pub enum CandidateState {
     New,
     /// Scout's verdict: worth trading → handed to ANALYSIS/TRADE.
     Qualified,
-    /// Scout's verdict: not worth trading → TRASH with a reason.
+    /// Scout's verdict: not worth trading — tagged rejected IN THE
+    /// JOURNAL with the judge's reasons (rejections live in each job's
+    /// own record, not a separate place — the philosophy, not a store).
     Rejected,
-}
-
-/// One reasoned rejection. The whole point of TRASH: keep the *why*, so a
-/// future self-improvement loop can learn from what was turned down.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Rejection {
-    pub id: String,
-    pub kind: RejectionKind,
-    /// Id of the rejected thing (candidate / strategy / trade / idea / fix).
-    pub subject_id: String,
-    /// Why it was rejected — mandatory, human-readable.
-    pub reason: String,
-    /// Job (and model) that made the call.
-    pub decided_by: String,
-    pub ts: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum RejectionKind {
-    Strategy,
-    Trade,
-    Idea,
-    Fix,
-    Candidate,
 }
 
 /// A strategy as it moves through STRATEGIES: found → tested → tuned.

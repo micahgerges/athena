@@ -8,8 +8,10 @@
 //!   forward tests, walk-forward tests, one-variable-at-a-time tests — then
 //!   optimize and tune. Self-improvement loop for Athena as a whole:
 //!   hypothesis → test → correction → new prompt → repeat.
-//! - **Out:** [`athena_core::StrategyRecord`]s (approved → TRASH-bound ones
-//!   are [`athena_core::Rejection`]s with reasons).
+//! - **Out:** [`athena_core::StrategyRecord`]s — approved ones go to
+//!   ANALYSIS/TRADE; rejected ones are tagged `Rejected` WITH the reason
+//!   in `notes` (the rejection philosophy: tagged in-place, no separate
+//!   trash).
 //!
 //! Python island policy: the heavy test math (backtest / walk-forward /
 //! sweeps) lives in `research/` Python because the pandas ecosystem is

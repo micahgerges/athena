@@ -7,8 +7,8 @@ example — stays loose until confirmed, never hard-coded as spec.
 > **Status (corrected2026-12-03, owner: "you don't have to rewrite v1,
 > you can just change the stuff i wanted to be different"):** v2 lives
 > **inside the existing `athena` process** — no second binary, no second
-> container. New routes at `http://192.168.0.100:7788/api/{jobs,categories,sources,models,trash,candidates}`
-> inherit v1's `auth_gate` + sessions automatically; the four job loops
+> container. New routes at `http://192.168.0.100:7788/api/{jobs,categories,sources,candidates}`
+> inherit v1's `auth_gate` + sessions automatically; the three job loops
 > tick in `crates/athena-daemon/src/jobs.rs`; handlers in `src/v2.rs`.
 > Kept untouched: auth, sessions, bars, paper, notify, chat, dashboard
 > (its look, its wiring stays until the UI port). The temporary
@@ -54,16 +54,16 @@ crypto                 — venue: a good DEX, or multiple if needed
   things are **found**, where they're **traded**, which **strategies** apply.
 - More categories later. Instruments start empty — scout fills them.
 
-## HOW we trade — four jobs [FIRM] (one daemon runs all four)
+## HOW we trade — three jobs [FIRM] (one daemon runs all three)
 
 ```
 sources (UI) ─┐
 autonomous ───┼──► SCOUT ──► candidates ──► ANALYSIS/TRADE ──► gate ──► venue
 search [DIR]  │        ▲                        ▲   │
-              │        │                        │   └── rejected ──► TRASH
+              │        │                        │   └── rejected → tagged + why (in the journal)
               │   STRATEGIES ── approved ───────┘
               │        ▲   │
-              │        └───┴── rejected (strategy/idea/fix) ──► TRASH
+              │        └───┴── rejected → tagged + why (in its own record)
 ```
 
 **SCOUTING** — go out and find stocks/coins worth trading.
@@ -73,7 +73,8 @@ search [DIR]  │        ▲                        ▲   │
   by an LLM), manageable from the UI** [FIRM]. Example sources [DIR]:
   fomo.family (someone I follow bought a coin), London Strategic Edge,
   politician / large-company trading.
-- Output: `core::Candidate` → trade. Scout rejections → trash.
+- Output: `core::Candidate` → trade. Scout rejections stay tagged in the
+  journal — status + the judge's reasons (the rejection philosophy).
 
 **ANALYSIS / TRADE** — reads the data (meme media included) like English:
 how much, which timeframe, how long to hold, when to close, execution —
@@ -87,16 +88,24 @@ Every order intent passes the risk gate before execution [FIRM].
   walk-forward tests, one-variable-at-a-time tests,
 - self-improvement loop: hypothesis → test → correction → new prompt → repeat,
 - optimize and tune.
-Approved → trade. Rejected → trash. The loop may **never** write
+Approved → trade. Rejected → tagged `Rejected` + the reason in its own
+record (no separate store). The loop may **never** write
 `risk.yaml` / `memecoin_rules.yaml` (anti-reward-hacking, owner-owned).
 
-**TRASH** [FIRM] — every rejected strategy, trade, idea or fix goes here
-with its reason, kept for the future self-improvement loop. Queryable.
+**REJECTIONS — a philosophy, not a job** (revised2026-12-03, owner:
+*"it should no longer be its own job, but a philosophy used in the other
+jobs … the scout already has this perfectly"*): every job tags what it
+rejects **as rejected, with the reason, in its own record** — the
+scout's journal already does it (`assessed_reject` + the judge's
+reasons; safety vetoes carry the checklist verdict), strategies will tag
+`Rejected` + notes, trades carry exit reasons in the journal. The future
+self-improvement loop reads those tagged records directly. Nothing is
+lost; nothing is centralized; there is no trash store, panel or job.
 
 **LLM policy — REVISED 2026-12-03** (owner: *"keep LLM usage limited to
 what genuinely needs that level of intelligence, bc its too expensive and
 im running on emergency credits"*): **judgment points, not LLM-per-loop.**
-The four job loops are deterministic Rust; a model is invoked only at a
+The three job loops are deterministic Rust; a model is invoked only at a
 judgment event. Borrowed directly from v1's proven call sites:
 
 | judgment point | borrows from v1 | cadence |
@@ -137,9 +146,9 @@ Planned API surface (the only door; the UI is a client):
 GET/PUT /api/config/{file}        allowlisted files, generic
 GET/PUT /api/categories
 GET/PUT /api/sources
-GET     /api/jobs                 scout/trade/strategies/trash status
+GET     /api/jobs                 scout/trade/strategies status
 POST    /api/jobs/{id}/{action}   run / pause / retry
-GET     /api/candidates  /api/strategies  /api/trash  /api/trades
+GET     /api/candidates  /api/strategies  /api/trades
 + auth (v1 session pattern), status/events/notify as needed
 ```
 
@@ -148,15 +157,14 @@ GET     /api/candidates  /api/strategies  /api/trash  /api/trades
 ```
 crates/
   athena-core        vocabulary (Bar/Signal/OrderIntent kept) + pipeline
-                     contracts (Candidate, Rejection, StrategyRecord,
+                     contracts (Candidate, StrategyRecord,
                      JobStatus) + config schema
   athena-risk        KEPT UNTOUCHED — the absolute gate
   athena-journal     trade journal (kept)
   athena-scout       job box
   athena-trade       job box: analysis → decision → gate → execution
   athena-strategies  job box: find/test/tune/self-improve
-  athena-trash       job box: reasoned rejections
-  athena-llm         per-job model assignment + client
+  athena-llm         shared client for hardwired call sites
   athena-venues      alpaca (inert) + dex (TBD)
   athena-daemon      THE one process: v1 subsystems kept (auth, bars,
                      paper, notify, chat, dashboard) + v2 merged in —

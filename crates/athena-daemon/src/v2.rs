@@ -1,4 +1,4 @@
-//! v2 API surface — UI-manageable config + the four job boxes
+//! v2 API surface — UI-manageable config + the three job boxes
 //! (RESTART.md). Mounted inside the existing router so every route here
 //! inherits `auth_gate`, the session store, and the LAN setup for free —
 //! the owner's correction, verbatim: *"you don't have to rewrite v1, you
@@ -306,7 +306,7 @@ pub async fn get_follows(State(app): State<Arc<App>>) -> ApiResult<serde_json::V
 
 // ------------------------------------------------------------------- jobs
 
-/// The four job boxes, in pipeline order.
+/// The three job boxes, in pipeline order.
 pub async fn get_jobs(State(app): State<Arc<App>>) -> ApiResult<Vec<JobStatus>> {
     let jobs = app.jobs.read().unwrap();
     Ok(Json(
@@ -351,36 +351,6 @@ pub async fn resume_job(
     st.state = JobState::Running;
     st.detail = "resumed — next tick takes over".into();
     Ok(Json(st.clone()))
-}
-
-// ------------------------------------------------------------------ trash
-
-#[derive(serde::Deserialize)]
-pub struct TrashQuery {
-    kind: Option<RejectionKind>,
-}
-
-pub async fn get_trash(
-    State(app): State<Arc<App>>,
-    Query(q): Query<TrashQuery>,
-) -> ApiResult<Vec<Rejection>> {
-    let rows = match q.kind {
-        Some(kind) => app.trash.list_kind(kind).map_err(internal)?,
-        None => app.trash.list().map_err(internal)?,
-    };
-    Ok(Json(rows))
-}
-
-pub async fn post_trash(
-    State(app): State<Arc<App>>,
-    Json(mut r): Json<Rejection>,
-) -> ApiResult<Rejection> {
-    if r.id.trim().is_empty() {
-        r.id = now_id("rej");
-    }
-    r.ts = Utc::now(); // receipt time — the log is append-only truth
-    app.trash.record(&r).map_err(internal)?;
-    Ok(Json(r))
 }
 
 // ------------------------------------------------------------- candidates
@@ -451,7 +421,7 @@ mod tests {
         let app = test_app("jobs");
         let Json(rows) = get_jobs(State(app)).await.unwrap();
         let ids: Vec<&str> = rows.iter().map(|j| j.id.as_str()).collect();
-        assert_eq!(ids, vec!["scout", "trade", "strategies", "trash"]);
+        assert_eq!(ids, vec!["scout", "trade", "strategies"]);
         assert!(rows.iter().all(|j| j.state == JobState::Stopped));
     }
 
@@ -472,37 +442,6 @@ mod tests {
 
         let err = pause_job(State(app), AxPath("nope".into())).await;
         assert_eq!(err.unwrap_err().0, StatusCode::NOT_FOUND);
-    }
-
-    #[tokio::test]
-    async fn trash_post_get_and_kind_filter() {
-        let app = test_app("trash");
-        let rejection = Rejection {
-            id: String::new(),
-            kind: RejectionKind::Strategy,
-            subject_id: "mom20-flip".into(),
-            reason: "negative expectancy in10/12 walk-forward windows".into(),
-            decided_by: "strategies".into(),
-            ts: Utc::now(),
-        };
-        let Json(saved) = post_trash(State(app.clone()), Json(rejection)).await.unwrap();
-        assert!(!saved.id.is_empty());
-
-        let Json(all) = get_trash(State(app.clone()), Query(TrashQuery { kind: None }))
-            .await
-            .unwrap();
-        assert_eq!(all.len(), 1);
-        assert!(all[0].reason.contains("walk-forward"));
-
-        let Json(other) = get_trash(
-            State(app),
-            Query(TrashQuery {
-                kind: Some(RejectionKind::Candidate),
-            }),
-        )
-        .await
-        .unwrap();
-        assert!(other.is_empty());
     }
 
     fn write_journal(app: &App) {
