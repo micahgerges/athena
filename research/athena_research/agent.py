@@ -15,9 +15,8 @@ Fences (DESIGN §7/§11):
   - the LLM picks verdict / conviction / size_mult only; absolute size stays
     with the risk gate (its cap always wins)
   - everything is append-only journaled to data/copy/candidates.jsonl
-  - "take" = graduated candidate for the execution phase. Auto paper entry
-    of takes is the NEXT build (dynamic universe + Gecko bars); today the
-    hunter finds and judges, the wallet follows.
+  - "take" = graduated candidate for the execution phase — taken coins
+    enter paper automatically (the wallet follows the judge).
 """
 from __future__ import annotations
 
