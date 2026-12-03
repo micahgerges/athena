@@ -820,13 +820,11 @@ try {
     <thead><tr><th>#</th><th>trader</th><th>win%</th><th>picks</th><th>trust</th><th>roi-bot%</th></tr></thead>
     <tbody id="copyTop"><tr><td colspan="6" class="ts">loading…</td></tr></tbody>
   </table>
-  <div class="ls-head">Traders I follow <span class="dim" style="font-weight:400">· from your fomo follows — fetched with the scout pass</span></div>
+  <div class="ls-head" id="followsLbl">Traders I follow <span class="dim" style="font-weight:400">· from your fomo follows — fetched with the scout pass</span></div>
   <table>
     <thead><tr><th>#</th><th>trader</th><th>pnl24h</th><th>volume</th><th>trades</th><th>followers</th></tr></thead>
     <tbody id="followRows"><tr><td colspan="6" class="ts">loading…</td></tr></tbody>
   </table>
-  <div class="ls-head" id="mirrorLbl">Last copy replay <span class="dim" style="font-weight:400">· what-if: past signals from followed traders replayed through the safety + cost model — a simulation, not live trades</span></div>
-  <pre id="copyMirror" style="background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:12px;overflow-x:auto;margin-top:8px;white-space:pre-wrap"></pre>
   </section>
 
   <section class="view" id="view-activity" data-title="Event feed">
@@ -2353,14 +2351,12 @@ async function loadCopy() {
     document.getElementById('copyCards').innerHTML = `
       <div class="card"><div class="k">tracked traders</div><div class="v">${c.total || 0}</div><div class="s">FomoTop leaderboard</div></div>
       <div class="card"><div class="k">top trust</div><div class="v" style="font-size:15px">${rows[0] ? fomoLink(rows[0].handle) : '–'}</div><div class="s">${rows[0] ? 'trust ' + rows[0].trust : ''}</div></div>
-      <div class="card"><div class="k">owner handle</div><div class="v" style="font-size:15px">${esc(oh || 'not set')}</div><div class="s">${oh ? 'Settings → FOMO username' : 'set it in Settings'}</div></div>
-      <div class="card"><div class="k">last mirror</div><div class="v" style="font-size:13px">${c.mirror ? 'ran ✓' : 'never'}</div><div class="s">${c.mirror ? c.mirror.file.replace('mirror-', '').replace('.md', '') : 'copy --mirror'}</div></div>`;
+      <div class="card"><div class="k">owner handle</div><div class="v" style="font-size:15px">${esc(oh || 'not set')}</div><div class="s">${oh ? 'Settings → FOMO username' : 'set it in Settings'}</div></div>`;
     document.getElementById('copyTop').innerHTML = rows.length
       ? rows.map((t, i) => `<tr><td class="ts">${i + 1}</td><td class="kind">${fomoLink(t.handle)}</td>
           <td>${t.win_rate ?? '?'}</td><td class="ts">${t.picks_done}/${t.picks_total}</td>
           <td>${t.trust}</td><td>${t.copy_roi_bot_pct ?? '–'}</td></tr>`).join('')
       : '<tr><td colspan="6" class="ts">no scorecard yet</td></tr>';
-    document.getElementById('copyMirror').textContent = c.mirror ? c.mirror.head : '';
   } catch (e) { console.error('copy', e); }
 }
 
@@ -2369,6 +2365,11 @@ async function loadFollows() {
   try {
     const f = await api('/api/follows');
     const rows = f.followers || [];
+    // say WHY the number is what it is — fomo returns what it returns
+    // (owner: "im following30 people so why is it only showing28")
+    document.getElementById('followsLbl').innerHTML =
+      `Traders I follow <span class="dim" style="font-weight:400">· ${rows.length} returned by fomo` +
+      `${f.complete === false ? ' — partial list, more to fetch' : ' — complete list'}</span>`;
     document.getElementById('followRows').innerHTML = rows.length
       ? rows.map((r, i) => {
           const pnl = r.pnl24h;

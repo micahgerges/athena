@@ -228,6 +228,7 @@ pub async fn get_follows(State(app): State<Arc<App>>) -> ApiResult<serde_json::V
     Ok(Json(json!({
         "fetched_at": v.get("fetched_at").cloned().unwrap_or(Value::Null),
         "count": v.get("count").cloned().unwrap_or(Value::Null),
+        "complete": v.get("complete").cloned().unwrap_or(Value::Null),
         "followers": v.get("followers").cloned().unwrap_or(json!([])),
     })))
 }
