@@ -736,6 +736,7 @@ try {
   <div class="controls" style="margin-top:8px" id="tbBar">
     <span class="chip click active" data-tb="open" id="tbOpen">open</span>
     <span class="chip click" data-tb="closed" id="tbClosed">closed</span>
+    <span class="chip click" data-tb="all" id="tbAll">all</span>
     <span class="chip" style="border:none;background:transparent;color:var(--dim)">kind:</span>
     <span class="chip click active" data-kind="all">all</span>
     <span class="chip click" data-kind="meme">meme</span>
@@ -1514,6 +1515,42 @@ const COLS = {
     { key: 'equity', label: 'equity', num: true, val: r => Number(r.equity_after) || 0,
       cell: r => `<td>${num(r.equity_after)}</td>` },
   ]),
+  // both tables at once: status tag + union of the two schemas, each
+  // cell honest about what a row doesn't have ("–")
+  all: [
+    { key: 'status', label: 'status',
+      val: r => r._st || '',
+      cell: r => `<td class="${r._st === 'open' ? 'pos' : 'ts'}">${r._st || '–'}</td>` },
+    ...ID_COLS,
+    { key: 'opened', label: 'opened', val: r => r.opened || null,
+      cell: r => `<td class="ts">${r.opened ? r.opened.slice(5, 16) : '–'}</td>` },
+    { key: 'closed', label: 'closed', val: r => r.closed || null,
+      cell: r => `<td class="ts">${r.closed ? r.closed.slice(5, 16) : '–'}</td>` },
+    { key: 'qty', label: 'qty', num: true,
+      val: r => r.qty != null ? Number(r.qty) : null,
+      cell: r => `<td class="ts">${r.qty != null ? Number(r.qty).toFixed(6) : '–'}</td>` },
+    { key: 'entry', label: 'entry', num: true,
+      val: r => r.entry_px != null ? Number(r.entry_px) : null,
+      cell: r => `<td>${r.entry_px != null ? num(r.entry_px) : '–'}</td>` },
+    { key: 'now', label: 'now', num: true,
+      val: r => r.now_px == null ? null : Number(r.now_px),
+      cell: r => `<td>${r.now_px != null ? num(r.now_px) : '–'}</td>` },
+    { key: 'unreal$', label: 'unreal $', num: true, val: r => r.unreal ?? null,
+      cell: r => `<td class="${r.unreal == null ? '' : (r.unreal < 0 ? 'neg' : 'pos')}">${r.unreal != null ? num(r.unreal) : '–'}</td>` },
+    { key: 'unreal%', label: 'unreal %', num: true, val: r => r.unreal_pct ?? null,
+      cell: r => `<td class="${r.unreal_pct == null ? '' : (r.unreal_pct < 0 ? 'neg' : 'pos')}">${r.unreal_pct != null ? num(r.unreal_pct) + '%' : '–'}</td>` },
+    { key: 'net', label: 'net', num: true,
+      val: r => r.net != null ? Number(r.net) : null,
+      cell: r => `<td class="${r.net == null ? '' : (r.net < 0 ? 'neg' : 'pos')}">${r.net != null ? num(r.net) : '–'}</td>` },
+    { key: 'reason', label: 'reason', val: r => r.reason ? say(r.reason) : null,
+      cell: r => `<td>${r.reason ? say(r.reason) : '–'}</td>` },
+    { key: 'equity', label: 'equity', num: true,
+      val: r => r.equity_after != null ? Number(r.equity_after) : null,
+      cell: r => `<td>${r.equity_after != null ? num(r.equity_after) : '–'}</td>` },
+    { key: 'age', label: 'age', num: true,
+      val: r => r.entry_bar ? new Date(r.entry_bar).getTime() : null,
+      cell: r => `<td class="ts">${r.entry_bar ? Math.floor((Date.now() - new Date(r.entry_bar).getTime()) / 36e5) + 'h' : '–'}</td>` },
+  ],
 };
 
 // persisted column order per table (open/closed), normalized against defs
@@ -1521,7 +1558,8 @@ function loadColOrder(mode) {
   try { return JSON.parse(localStorage.getItem('athena_cols_' + mode)) || []; }
   catch (e) { return []; }
 }
-const colOrder = { open: loadColOrder('open'), closed: loadColOrder('closed') };
+const colOrder = { open: loadColOrder('open'), closed: loadColOrder('closed'),
+  all: loadColOrder('all') };
 function orderFor(mode) {
   const def = COLS[mode].map(c => c.key);
   const saved = (colOrder[mode] || []).filter(k => def.includes(k));
@@ -1529,7 +1567,7 @@ function orderFor(mode) {
   return saved;
 }
 // session-only sort per table: {key, dir} — dir 1 = low→high, -1 = high→low
-const sortState = { open: null, closed: null };
+const sortState = { open: null, closed: null, all: null };
 
 function applySort(mode, rows) {
   const s = sortState[mode];
@@ -1556,7 +1594,15 @@ function renderPaperTable() {
   const head = document.getElementById('tbHead');
   const body = document.getElementById('paperRows');
   const mode = tbMode;
-  let rows = ((mode === 'open' ? p.open : p.recent_trades) || []).filter(match);
+  let rows;
+  if (mode === 'all') {
+    rows = [
+      ...(p.open || []).map(r => ({ ...r, _st: 'open' })),
+      ...(p.recent_trades || []).map(r => ({ ...r, _st: 'closed' })),
+    ].filter(match);
+  } else {
+    rows = ((mode === 'open' ? p.open : p.recent_trades) || []).filter(match);
+  }
   rows = applySort(mode, rows);
   const cols = orderFor(mode).map(k => COLS[mode].find(c => c.key === k)).filter(Boolean);
   const s = sortState[mode];
@@ -1569,9 +1615,11 @@ function renderPaperTable() {
   body.innerHTML = rows.length
     ? rows.map(r => `<tr data-pair="${r.pair}" class="${sel(r.pair)}">` +
         cols.map(c => c.cell(r)).join('') + '</tr>').join('')
-    : `<tr><td colspan="${cols.length}" class="ts">no ${mode} positions match</td></tr>`;
+    : `<tr><td colspan="${cols.length}" class="ts">no ${mode === 'all' ? '' : mode + ' '}positions match</td></tr>`;
   document.getElementById('tbOpen').textContent = `open (${(p.open || []).length})`;
   document.getElementById('tbClosed').textContent = `closed (${(p.recent_trades || []).length})`;
+  document.getElementById('tbAll').textContent =
+    `all (${(p.open || []).length + (p.recent_trades || []).length})`;
 }
 
 // toggle + kind + chain filters (event delegation — chain chips rebuild)
