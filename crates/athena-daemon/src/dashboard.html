@@ -230,7 +230,11 @@
   }
   .modal-ov.open { display: flex; }
   .modal {
-    width: min(780px, 93vw); max-height: 86vh; background: var(--bg);
+    /* fixed on BOTH axes — tab switches never resize the window
+       (owner: "the settings window resizes depending on what tab im on
+       which is distracting and not standard") */
+    width: min(780px, 93vw); height: min(660px, 86vh);
+    background: var(--bg);
     border: 1px solid var(--line); border-radius: 14px;
     display: flex; flex-direction: column; overflow: hidden;
     box-shadow: 0 24px 64px rgba(0,0,0,.6);
@@ -735,8 +739,6 @@ try {
     <tbody id="paperRows"><tr><td colspan="10" class="ts">loading…</td></tr></tbody>
   </table>
   <div class="grid" id="paperStats" style="margin-top:8px"><div class="card"><div class="v">–</div></div></div>
-  <div class="ls-head">What we trade <span class="dim" style="font-weight:400">· toggles are live — scout only searches what's on</span></div>
-  <div id="catPanel"><div class="ts">loading…</div></div>
   <div id="jobSlot-trade" class="job-slot">–</div>
   </section>
 
@@ -833,6 +835,7 @@ try {
     <div class="modal-body">
       <nav class="modal-nav">
         <a class="mnav active" data-pane="general">General</a>
+        <a class="mnav" data-pane="trading">Trading</a>
         <a class="mnav" data-pane="appearance">Appearance</a>
         <a class="mnav" data-pane="keys">API keys</a>
       </nav>
@@ -864,6 +867,11 @@ try {
           <h3>Account</h3>
           <div class="menu-item" id="miToken">Dashboard token…</div>
           <div class="menu-item" id="miLogout">Sign out</div>
+        </div>
+        <div class="pane" id="pane-trading" style="display:none">
+          <h3>What we trade</h3>
+          <div class="dim" style="font-size:12px;margin-bottom:4px">Toggles are live — the scout only searches what's on.</div>
+          <div id="catPanel"><div class="ts">loading…</div></div>
         </div>
         <div class="pane" id="pane-appearance" style="display:none">
           <h3>Theme</h3>
@@ -2381,7 +2389,6 @@ function showView(v) {
   }
   // v2 panels load on entry (config reads — not part of the5s heartbeat)
   if (v === 'hunter') { loadScout(); loadSrcs(); }
-  if (v === 'trading') loadCats();
   if (v === 'strategies') loadTrash();
   if (v === 'models') loadJudgment();
 }
@@ -2591,6 +2598,7 @@ function openSettings(pane) {
   document.querySelectorAll('.modal-pane .pane').forEach(p =>
     p.style.display = p.id === 'pane-' + want ? '' : 'none');
   if (want === 'keys') loadKeys();
+  if (want === 'trading') loadCats();   // config read on entry only
 }
 function closeSettings() {
   document.getElementById('settingsModal').classList.remove('open');
@@ -2782,7 +2790,7 @@ async function jobAct(id, action) {
   loadJobs();
 }
 
-// ---- categories (the toggles: scout only searches what's on) ----
+// ---- categories (Settings → Trading; minimal: name + toggle only) ----
 function renderCats() {
   const p = document.getElementById('catPanel');
   if (!catTree || !catTree.categories) {
@@ -2790,14 +2798,14 @@ function renderCats() {
   }
   p.innerHTML = catTree.categories.map(cat => `
     <div class="switch-row">
-      <span><b>${esc(cat.name)}</b> <span class="dim">· ${esc((cat.venues || []).join(', ') || 'no venue')} · ${(cat.instruments || []).length} instruments</span></span>
+      <span>${esc(cat.name)}</span>
       <span class="sw ${cat.enabled ? 'on' : ''}" role="switch"
             aria-checked="${!!cat.enabled}" data-cat="${esc(cat.id)}"
             title="Toggle the whole ${esc(cat.name)} category"></span>
     </div>` +
     (cat.subcategories || []).map(sub => `
-    <div class="switch-row" style="padding-left:24px">
-      <span>${esc(sub.name)} <span class="dim">· ${(sub.instruments || []).length} instruments</span></span>
+    <div class="switch-row" style="padding-left:20px">
+      <span>${esc(sub.name)}</span>
       <span class="sw ${sub.enabled ? 'on' : ''}" role="switch"
             aria-checked="${!!sub.enabled}" data-cat="${esc(cat.id)}" data-sub="${esc(sub.id)}"
             title="Toggle ${esc(sub.name)}"></span>
