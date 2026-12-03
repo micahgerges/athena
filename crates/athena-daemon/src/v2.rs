@@ -304,23 +304,6 @@ pub async fn get_follows(State(app): State<Arc<App>>) -> ApiResult<serde_json::V
     })))
 }
 
-// ----------------------------------------------------------------- models
-
-pub async fn get_models(State(app): State<Arc<App>>) -> ApiResult<ModelAssignments> {
-    ModelAssignments::load(&app.config_dir.join("models.yaml"))
-        .map(Json)
-        .map_err(internal)
-}
-
-pub async fn put_models(
-    State(app): State<Arc<App>>,
-    Json(m): Json<ModelAssignments>,
-) -> ApiResult<ModelAssignments> {
-    m.save(&app.config_dir.join("models.yaml"))
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    Ok(Json(m))
-}
-
 // ------------------------------------------------------------------- jobs
 
 /// The four job boxes, in pipeline order.

@@ -1,20 +1,21 @@
 //! The UI-manageable config universe (v2).
 //!
-//! Three schemas the API serves to the UI and every job reads:
+//! Two schemas the API serves to the UI and every job reads:
 //!
 //! - [`CategoryTree`] — WHAT we trade (`config/categories.yaml`), toggles and
 //!   all. Scout only ever searches what's enabled here.
 //! - [`SourceRegistry`] — WHERE scout looks (`config/sources.yaml`). Sources
 //!   are addable/editable/toggleable from the UI, all equal; an LLM judges
 //!   each data point, not the source's rank.
-//! - [`ModelAssignments`] — WHICH LLM runs each job (`config/models.yaml`).
-//!   Strong model first to prove autonomy, then engineered down per job.
+//!
+//! LLM jobs are deliberately NOT config (owner: "either the LLM has a job
+//! and its hardwired or it doesn't — that shouldn't be config, it should
+//! be code").
 //!
 //! Owner-owned files are NOT here and are never written by any job:
 //! `risk.yaml`, `memecoin_rules.yaml` (anti-reward-hacking).
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::path::Path;
 
 fn load<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, String> {
@@ -134,54 +135,6 @@ impl SourceRegistry {
     }
 }
 
-// -------------------------------------------------------------------- models
-
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-pub struct JobModel {
-    #[serde(default)]
-    pub provider: String,
-    #[serde(default)]
-    pub model: String,
-    /// Hard daily cap of LLM calls at this judgment point.
-    /// **0 = unset = NO calls allowed (fail closed)** — cost is treated
-    /// like risk: owner, "too expensive, running on emergency credits".
-    #[serde(default)]
-    pub daily_budget: u32,
-}
-
-/// Which LLM runs which job. `jobs` overrides `default` per job id
-/// (`scout`, `trade`, `strategies`, `trash`, `judge`). Empty = default.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ModelAssignments {
-    #[serde(default)]
-    pub default: JobModel,
-    #[serde(default)]
-    pub jobs: BTreeMap<String, JobModel>,
-}
-
-impl Default for ModelAssignments {
-    fn default() -> Self {
-        Self {
-            default: JobModel::default(),
-            jobs: BTreeMap::new(),
-        }
-    }
-}
-
-impl ModelAssignments {
-    pub fn load(path: &Path) -> Result<Self, String> {
-        load(path)
-    }
-    pub fn save(&self, path: &Path) -> Result<(), String> {
-        save(path, self)
-    }
-
-    /// The model for a job: its own assignment if set, else the default.
-    pub fn for_job(&self, job: &str) -> &JobModel {
-        self.jobs.get(job).unwrap_or(&self.default)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,18 +148,5 @@ mod tests {
         assert!(tree.is_enabled("crypto", Some("pairs")));
         assert!(!tree.is_enabled("crypto", Some("memecoins")));
         assert!(!tree.is_enabled("stocks", None)); // absent = off
-    }
-
-    #[test]
-    fn model_assignment_falls_back_to_default() {
-        let yaml = "default:\n  provider: openrouter\n  model: strong-model\njobs:\n  scout-assess:\n    provider: openrouter\n    model: small-model\n    daily_budget: 20\n";
-        let m: ModelAssignments = serde_yaml::from_str(yaml).unwrap();
-        assert_eq!(m.for_job("scout-assess").model, "small-model");
-        assert_eq!(m.for_job("scout-assess").daily_budget, 20);
-        // unset budget defaults to0 = fail closed (no calls without an
-        // explicit owner-set allowance)
-        let fallback = m.for_job("trade-decide");
-        assert_eq!(fallback.model, "strong-model");
-        assert_eq!(fallback.daily_budget, 0);
     }
 }

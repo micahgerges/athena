@@ -126,7 +126,6 @@ dependencies = [
 name = "athena-llm"
 version = "0.1.0"
 dependencies = [
- "athena-core",
  "thiserror",
 ]
 

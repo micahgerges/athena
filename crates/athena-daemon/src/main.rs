@@ -21,7 +21,7 @@ use secrets::*;
 use strategies::*;
 
 use anyhow::{bail, Context, Result};
-use athena_core::config::{CategoryTree, ModelAssignments, SourceRegistry};
+use athena_core::config::{CategoryTree, SourceRegistry};
 use athena_core::{Candidate, JobState, JobStatus, Rejection, RejectionKind};
 use athena_journal::Journal;
 use athena_risk::{KillSwitch, RiskConfig, RiskState};
@@ -920,7 +920,6 @@ fn router(app: Arc<App>) -> Router {
         // Everything below inherits auth_gate via the router-wide .layer.
         .route("/api/categories", get(v2::get_categories).put(v2::put_categories))
         .route("/api/sources", get(v2::get_sources).put(v2::put_sources))
-        .route("/api/models", get(v2::get_models).put(v2::put_models))
         .route("/api/jobs", get(v2::get_jobs))
         .route("/api/jobs/{id}/pause", post(v2::pause_job))
         .route("/api/jobs/{id}/resume", post(v2::resume_job))

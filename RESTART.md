@@ -111,11 +111,14 @@ judgment event. Borrowed directly from v1's proven call sites:
 (`memecoin_rules.yaml`), the risk gate (pure math), fetches, bookkeeping,
 status.
 
-**Cost controls [FIRM]:** per-point model slots (cheap by default, strong
-only where genuinely needed); `daily_budget` per point — **unset/0 = no
-calls, fail closed**; judgments cached (never re-judge unchanged inputs);
-**every call persisted for audit AND counted against the budget**. Free
-cloud only.
+**Cost controls [FIRM] (revised2026-12-03):** a model either has a job
+in the **code** or it doesn't — that shouldn't be config, it should be
+code (owner; the `models.yaml` judgment-points panel + `/api/models`
+were removed on exactly this principle — "right now we've got almost
+nothing"). When a call site gets wired: job + model + daily budget live
+together **in code**, judgments cached (never re-judge unchanged
+inputs), **every call persisted for audit AND counted**, spend fails
+closed (no wiring = no calls). Free cloud only.
 
 ## Manageability layer (all through API → UI) [FIRM]
 
@@ -123,7 +126,6 @@ cloud only.
 |---|---|
 | `config/categories.yaml` | category tree + toggles |
 | `config/sources.yaml` | source registry: add / edit / toggle / test |
-| `config/models.yaml` | model per job (+ judge) |
 | `config/*.yaml` (existing rules) | served through `/api/config/*` |
 | `config/risk.yaml` | **owner-owned** — self-improvement can never write it |
 | `config/memecoin_rules.yaml` | owner-owned thresholds |
@@ -135,7 +137,6 @@ Planned API surface (the only door; the UI is a client):
 GET/PUT /api/config/{file}        allowlisted files, generic
 GET/PUT /api/categories
 GET/PUT /api/sources
-GET/PUT /api/models
 GET     /api/jobs                 scout/trade/strategies/trash status
 POST    /api/jobs/{id}/{action}   run / pause / retry
 GET     /api/candidates  /api/strategies  /api/trash  /api/trades

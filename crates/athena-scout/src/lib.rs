@@ -9,8 +9,8 @@
 //!   ANALYSIS/TRADE; everything not worth trading goes to TRASH with a
 //!   reason.
 //! - Memecoin research checks the owner's criteria before qualifying.
-//! - Runs on an LLM (strong model first, engineered down later — see
-//!   `config/models.yaml`).
+//! - Runs on an LLM when that call site is built — a job in CODE, not
+//!   config (RESTART.md).
 //!
 //! This crate owns *what scout searches and how candidates are shaped*.
 //! The LLM loop itself lives in `athena-llm`; execution wiring comes with
