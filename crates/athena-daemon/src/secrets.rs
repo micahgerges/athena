@@ -2,7 +2,19 @@ use super::*;
 
 /// API keys the Settings page may manage — an ALLOWLIST so the POST
 /// can never write an arbitrary filename anywhere.
-pub const SETTINGS_KEYS: [&str; 3] = ["FOMOAPI_KEY", "LSE_API_KEY", "HELIUS_API_KEY"];
+pub const SETTINGS_KEYS: [&str; 7] = [
+    "FOMOAPI_KEY",
+    "LSE_API_KEY",
+    "HELIUS_API_KEY",
+    "LLM_BASE_URL",
+    "LLM_KEY",
+    "LLM_MODEL",
+    "FOMO_HANDLE",
+];
+
+/// Values shown IN FULL (not last-4) — they aren't credentials: a
+/// username and non-secret brain config.
+const CLEAR_KEYS: [&str; 3] = ["FOMO_HANDLE", "LLM_MODEL", "LLM_BASE_URL"];
 
 pub fn keys_store(app: &App) -> PathBuf {
     app.data_dir.join("api_keys.json")
@@ -54,10 +66,30 @@ pub async fn h_settings_get(
     let out: serde_json::Map<String, serde_json::Value> = SETTINGS_KEYS
         .iter()
         .map(|k| {
-            let (v, src) = effective_key(k, &keys);
+            let (mut v, mut src) = effective_key(k, &keys);
+            // the fomo handle also has a config-file home (agent.yaml) —
+            // surface it so the UI shows what's ACTUALLY pulling follows
+            if v.is_empty() && *k == "FOMO_HANDLE" {
+                if let Ok(raw) = fs::read_to_string(app.config_dir.join("agent.yaml")) {
+                    if let Ok(y) = serde_yaml::from_str::<serde_yaml::Value>(&raw) {
+                        let h = y
+                            .get("fomo")
+                            .and_then(|f| f.get("handle"))
+                            .and_then(|x| x.as_str());
+                        if let Some(h) = h {
+                            if !h.is_empty() {
+                                v = h.to_string();
+                                src = "agent.yaml";
+                            }
+                        }
+                    }
+                }
+            }
             let set = !v.is_empty();
             let hint = if !set {
                 String::new()
+            } else if CLEAR_KEYS.contains(k) {
+                v.clone()
             } else if v.len() > 4 {
                 format!("••••{}", &v[v.len() - 4..])
             } else {

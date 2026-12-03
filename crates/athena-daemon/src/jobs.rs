@@ -263,20 +263,26 @@ fn tick(app: &App, id: &str) -> (JobState, String) {
                 (Err(e), _) | (_, Err(e)) => (JobState::Error, format!("config: {e}")),
             }
         }
-        // TRADE: the queue it would decide on.
+        // TRADE: the queue it would decide on — takes and the ones still
+        // watching (v1's watch verdict: wait, re-assess, promote later).
         "trade" => {
-            let q = app
+            let (q, w) = app
                 .candidates
                 .read()
                 .map(|all| {
-                    all.iter()
-                        .filter(|c| c.state == athena_core::CandidateState::Qualified)
-                        .count()
+                    (
+                        all.iter()
+                            .filter(|c| c.state == athena_core::CandidateState::Qualified)
+                            .count(),
+                        all.iter()
+                            .filter(|c| c.state == athena_core::CandidateState::New)
+                            .count(),
+                    )
                 })
-                .unwrap_or(0);
+                .unwrap_or((0, 0));
             (
                 JobState::Running,
-                format!("{q} qualified candidates queued · decision engine next"),
+                format!("{q} qualified · {w} watching queued · decision engine next"),
             )
         }
         // STRATEGIES: the test matrix hasn't been wired yet — say so.
@@ -326,7 +332,8 @@ mod tests {
         let app = test_app("trade");
         let (st, detail) = tick(&app, "trade");
         assert_eq!(st, JobState::Running);
-        assert!(detail.starts_with("0 qualified"));
+        assert!(detail.starts_with("0 qualified"), "detail: {detail}");
+        assert!(detail.contains("0 watching"), "detail: {detail}");
 
         let mk = |sym: &str, state: CandidateState| Candidate {
             id: sym.to_string(),
@@ -342,7 +349,8 @@ mod tests {
         app.candidates.write().unwrap().push(mk("BTC/USD", CandidateState::Qualified));
         app.candidates.write().unwrap().push(mk("ETH/USD", CandidateState::New));
         let (_, detail) = tick(&app, "trade");
-        assert!(detail.starts_with("1 qualified"));
+        assert!(detail.starts_with("1 qualified"), "detail: {detail}");
+        assert!(detail.contains("1 watching"), "detail: {detail}");
     }
 
     #[test]

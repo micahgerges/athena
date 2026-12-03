@@ -295,7 +295,10 @@ def refresh_context(config_dir: pathlib.Path, data_dir: pathlib.Path,
     if not fomo.get("enabled", True):
         return out
     copy_dir = data_dir / "copy"
-    handle = fomo.get("handle") or ""
+    # dashboard-entered handle wins (Settings → FOMO username), the
+    # agent.yaml fomo.handle stays as the fallback
+    from . import keys as keys_mod
+    handle = keys_mod.key("FOMO_HANDLE") or fomo.get("handle") or ""
     follows: list[dict] = []
     if handle:
         try:
