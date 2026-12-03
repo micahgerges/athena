@@ -388,7 +388,48 @@ fn chart_tab_pairs(app: &App) -> (Vec<String>, serde_json::Map<String, Value>) {
             }
         }
     }
+    // Closed trades' configs get pruned — but the scout journal keeps
+    // mint→symbol for EVERY coin it ever assessed (3706/3706 rows), so
+    // names survive the whole history (owner: table showed raw mints
+    // twice for closed coins like MoonBoy). Config labels win; the
+    // journal fills the gaps. mtime-cached: status polls every5s.
+    for (mint, sym) in candidate_labels(&app.data_dir) {
+        labels
+            .entry(mint)
+            .or_insert_with(|| Value::String(sym));
+    }
     (pairs, labels)
+}
+
+/// mint → symbol from data/copy/candidates.jsonl, cached by mtime so the
+///5s status poll doesn't re-parse a growing file.
+fn candidate_labels(data_dir: &Path) -> Vec<(String, String)> {
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<Option<(std::time::SystemTime, Vec<(String, String)>)>>> =
+        OnceLock::new();
+    let path = data_dir.join("copy/candidates.jsonl");
+    let mtime = fs::metadata(&path).ok().and_then(|m| m.modified().ok());
+    let mut cache = CACHE.get_or_init(|| Mutex::new(None)).lock().unwrap();
+    if let (Some(mt), Some((cached_mt, rows))) = (mtime, cache.as_ref()) {
+        if mt == *cached_mt {
+            return rows.clone();
+        }
+    }
+    let mut rows: Vec<(String, String)> = Vec::new();
+    if let Ok(raw) = fs::read_to_string(&path) {
+        for line in raw.lines().filter(|l| !l.trim().is_empty()) {
+            let Ok(v) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            let mint = v.get("mint").and_then(|x| x.as_str()).unwrap_or("");
+            let sym = v.get("symbol").and_then(|x| x.as_str()).unwrap_or("");
+            if !mint.is_empty() && !sym.is_empty() {
+                rows.push((mint.to_string(), sym.to_string()));
+            }
+        }
+    }
+    *cache = mtime.map(|mt| (mt, rows.clone()));
+    rows
 }
 
 async fn h_status(State(app): State<Arc<App>>) -> impl IntoResponse {

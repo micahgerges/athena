@@ -1060,6 +1060,8 @@ let kc = null, kcBars = [], kcInd = {}, kcSub = null;
 
 // mint/pair → coin name ("Huss"); falls back to the raw pair for majors
 function labelFor(p) { return pairLabels[p] || p; }
+// raw mints never render full — title keeps the complete value
+const shortPair = p => (p && p.length > 14) ? p.slice(0, 10) + '…' + p.slice(-4) : p;
 
 // insider jargon → plain English (STATE.md glossary is the full version)
 const JARGON = {
@@ -1480,7 +1482,7 @@ function renderPaperTable() {
       const ageH = Math.floor((now - new Date(o.entry_bar).getTime()) / 36e5);
       return `<tr data-pair="${o.pair}" class="${sel(o.pair)}">` +
         `<td class="kind" title="${o.cfg_id}">${coinCell(o.pair, kChain(o.cfg_id))}</td>` +
-        `<td class="pair" title="${o.pair}">${o.pair}</td>` +
+        `<td class="pair" title="${o.pair}">${shortPair(o.pair)}</td>` +
         `<td class="ts">${kKind(o.cfg_id)}</td><td class="ts">${kChain(o.cfg_id)}</td>` +
         `<td class="ts">${Number(o.qty).toFixed(6)}</td>` +
         `<td>${num(o.entry_px)}</td>` +
@@ -1496,7 +1498,7 @@ function renderPaperTable() {
     body.innerHTML = rows.length ? rows.map(t =>
       `<tr data-pair="${t.pair}" class="${sel(t.pair)}">` +
       `<td class="kind" title="${t.cfg_id}">${coinCell(t.pair, kChain(t.cfg_id))}</td>` +
-      `<td class="pair" title="${t.pair}">${t.pair}</td>` +
+      `<td class="pair" title="${t.pair}">${shortPair(t.pair)}</td>` +
       `<td class="ts">${kKind(t.cfg_id)}</td><td class="ts">${kChain(t.cfg_id)}</td>` +
       `<td class="ts">${(t.opened || '').slice(5, 16)}</td>` +
       `<td class="ts">${(t.closed || '').slice(5, 16)}</td>` +
