@@ -218,6 +218,77 @@ pub async fn get_scout(
     })))
 }
 
+// ------------------------------------------------------------------- risk
+
+/// The owner's risk envelope (config/risk.yaml) — read-only view of the
+/// absolute limits the gate enforces.
+pub async fn get_risk(State(app): State<Arc<App>>) -> ApiResult<RiskConfig> {
+    RiskConfig::load(&app.config_dir.join("risk.yaml"))
+        .map(Json)
+        .map_err(|e| internal(e.to_string()))
+}
+
+/// Owner edit of the risk envelope. The anti-reward-hacking rule stands:
+/// the SELF-IMPROVEMENT LOOP may never write this file — this endpoint
+/// is behind the owner's auth and is the UI face of hand-editing it.
+/// Values are swapped LINE-BY-LINE so the file's rule-carrying comments
+/// survive every save (a serde round-trip would strip them).
+pub async fn put_risk(
+    State(app): State<Arc<App>>,
+    Json(rc): Json<RiskConfig>,
+) -> ApiResult<RiskConfig> {
+    let fracs = [
+        rc.risk_per_trade_frac,
+        rc.max_spot_exposure_frac,
+        rc.per_asset_cap_frac,
+        rc.daily_loss_limit_frac,
+        rc.drawdown_kill_frac,
+        rc.personal_stop_frac,
+    ];
+    if fracs.iter().any(|v| !v.is_finite() || *v < 0.0 || *v > 1.0) {
+        return Err((StatusCode::BAD_REQUEST, "fractions must be between 0 and 1".into()));
+    }
+    if !rc.min_order_notional.is_finite() || rc.min_order_notional < 0.0 {
+        return Err((StatusCode::BAD_REQUEST, "min order must be >= 0".into()));
+    }
+    let path = app.config_dir.join("risk.yaml");
+    let raw = fs::read_to_string(&path).map_err(|e| internal(e.to_string()))?;
+    let updates = [
+        ("risk_per_trade_frac", rc.risk_per_trade_frac),
+        ("max_spot_exposure_frac", rc.max_spot_exposure_frac),
+        ("per_asset_cap_frac", rc.per_asset_cap_frac),
+        ("daily_loss_limit_frac", rc.daily_loss_limit_frac),
+        ("drawdown_kill_frac", rc.drawdown_kill_frac),
+        ("personal_stop_frac", rc.personal_stop_frac),
+        ("min_order_notional", rc.min_order_notional),
+    ];
+    let mut lines: Vec<String> = raw.lines().map(|l| l.to_string()).collect();
+    for (key, val) in updates {
+        let prefix = format!("{key}:");
+        let hit = lines.iter_mut().find(|l| {
+            let t = l.trim_start();
+            !t.starts_with('#') && t.starts_with(&prefix)
+        });
+        let Some(line) = hit else {
+            return Err((StatusCode::CONFLICT, format!("risk.yaml is missing `{key}`")));
+        };
+        let indent = line.len() - line.trim_start().len();
+        let head = line[..indent].to_string();
+        let v = if val.fract() == 0.0 {
+            format!("{val:.1}") // keep YAML floats looking like floats
+        } else {
+            format!("{val}")
+        };
+        *line = format!("{head}{key}: {v}");
+    }
+    let new_raw = lines.join("\n") + "\n";
+    let tmp = path.with_extension("yaml.tmp");
+    fs::write(&tmp, &new_raw).map_err(|e| internal(e.to_string()))?;
+    fs::rename(&tmp, &path).map_err(|e| internal(e.to_string()))?;
+    println!("[settings] risk envelope updated (owner)");
+    Ok(Json(rc))
+}
+
 // ---------------------------------------------------------------- follows
 
 /// Who the owner follows (social.py's7-day cache) — the Intel tab's
@@ -531,6 +602,52 @@ mod tests {
             .unwrap();
         assert_eq!(none["total"], 0);
         assert_eq!(none["counts"]["take"], 1);
+    }
+
+    fn write_risk(app: &App) {
+        fs::write(
+            app.config_dir.join("risk.yaml"),
+            "# Athena risk limits — OWNER-EDITED ONLY.\n\
+             # anti-reward-hacking: the agent cannot move its own goalposts.\n\
+             risk_per_trade_frac: 0.005\n\
+             max_spot_exposure_frac: 0.5\n\
+             per_asset_cap_frac: 0.2\n\
+             daily_loss_limit_frac: 0.03\n\
+             drawdown_kill_frac: 0.15\n\
+             personal_stop_frac: 0.5\n\
+             min_order_notional: 5.0\n",
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn risk_get_put_preserves_comments_and_validates() {
+        let app = test_app("risk");
+        write_risk(&app);
+
+        let Json(rc) = get_risk(State(app.clone())).await.unwrap();
+        assert!((rc.risk_per_trade_frac - 0.005).abs() < 1e-12);
+        assert_eq!(rc.min_order_notional, 5.0);
+
+        // PUT a new value → line-swapped, rule-carrying comments intact
+        let mut new = rc.clone();
+        new.risk_per_trade_frac = 0.01;
+        let Json(_) = put_risk(State(app.clone()), Json(new)).await.unwrap();
+        let raw = fs::read_to_string(app.config_dir.join("risk.yaml")).unwrap();
+        assert!(raw.contains("anti-reward-hacking"), "comments must survive: {raw}");
+        assert!(raw.contains("risk_per_trade_frac: 0.01"), "raw: {raw}");
+        let Json(back) = get_risk(State(app.clone())).await.unwrap();
+        assert!((back.risk_per_trade_frac - 0.01).abs() < 1e-12);
+        assert!((back.min_order_notional - 5.0).abs() < 1e-12);
+
+        // fat-finger guard: a fraction above1 is refused…
+        let mut bad = back.clone();
+        bad.max_spot_exposure_frac = 2.0;
+        let err = put_risk(State(app.clone()), Json(bad)).await;
+        assert_eq!(err.unwrap_err().0, StatusCode::BAD_REQUEST);
+        // …and the file keeps its last good value
+        let Json(unchanged) = get_risk(State(app)).await.unwrap();
+        assert!((unchanged.risk_per_trade_frac - 0.01).abs() < 1e-12);
     }
 
     #[tokio::test]

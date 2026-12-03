@@ -849,6 +849,7 @@ try {
       <nav class="modal-nav">
         <a class="mnav active" data-pane="general">General</a>
         <a class="mnav" data-pane="trading">Trading</a>
+        <a class="mnav" data-pane="risk">Risk</a>
         <a class="mnav" data-pane="sources">Sources</a>
         <a class="mnav" data-pane="appearance">Appearance</a>
         <a class="mnav" data-pane="keys">API keys</a>
@@ -886,6 +887,15 @@ try {
           <h3>What we trade</h3>
           <div class="dim" style="font-size:12px;margin-bottom:4px">Toggles are live — the scout only searches what's on.</div>
           <div id="catPanel"><div class="ts">loading…</div></div>
+        </div>
+        <div class="pane" id="pane-risk" style="display:none">
+          <h3>Risk envelope</h3>
+          <div class="dim" style="font-size:12px;margin-bottom:8px">
+            The absolute limits the gate enforces. The self-improvement
+            loop can never write these — only you can. Saves take effect
+            on the next refresh.
+          </div>
+          <div id="riskPanel"><div class="ts">loading…</div></div>
         </div>
         <div class="pane" id="pane-sources" style="display:none">
           <h3>Scout sources</h3>
@@ -2772,6 +2782,7 @@ function openSettings(pane) {
   if (want === 'keys') loadKeys();
   if (want === 'trading') loadCats();   // config read on entry only
   if (want === 'sources') loadSrcs();
+  if (want === 'risk') loadRisk();
 }
 function closeSettings() {
   document.getElementById('settingsModal').classList.remove('open');
@@ -3104,6 +3115,59 @@ async function saveJudgment(btn) {
     modelsCfg = await api('/api/models',
       { method: 'PUT', body: JSON.stringify(modelsCfg) });
     renderJudgment();
+  } catch (e) { alert('save failed: ' + String(e.message || e)); }
+  finally { btn.disabled = false; }
+}
+
+// ---- risk envelope (Settings → Risk): the owner's absolute limits ----
+let riskCfg = null;
+const RISK_ROWS = [
+  ['risk_per_trade_frac', 'risk / trade', '%'],
+  ['max_spot_exposure_frac', 'max exposure', '%'],
+  ['per_asset_cap_frac', 'asset cap', '%'],
+  ['daily_loss_limit_frac', 'daily breaker', '%'],
+  ['drawdown_kill_frac', 'drawdown kill', '%'],
+  ['personal_stop_frac', 'personal stop', '%'],
+  ['min_order_notional', 'min order', '$'],
+];
+
+function renderRisk(r) {
+  const p = document.getElementById('riskPanel');
+  if (!r) { p.innerHTML = '<div class="ts">no risk config</div>'; return; }
+  p.innerHTML = RISK_ROWS.map(([key, label, unit]) => {
+    const raw = Number(r[key]);
+    const shown = unit === '%' ? +(raw * 100).toFixed(4) : raw;
+    return `<div class="jt-row" data-risk="${key}">
+      <span class="site" style="min-width:130px">${label}</span>
+      <input type="number" step="${unit === '%' ? '0.1' : '0.01'}" min="0"
+             ${unit === '%' ? 'max="100"' : ''} value="${shown}">
+      <span class="dim">${unit}</span>
+      <button class="hbtn" onclick="saveRisk(this)">Save</button>
+    </div>`;
+  }).join('');
+}
+
+async function loadRisk() {
+  try { riskCfg = await api('/api/risk'); renderRisk(riskCfg); }
+  catch (e) { console.error('risk', e); }
+}
+
+async function saveRisk(btn) {
+  const row = btn.closest('.jt-row');
+  const key = row.dataset.risk;
+  const unit = (RISK_ROWS.find(r => r[0] === key) || [])[2];
+  const num = parseFloat(row.querySelector('input').value);
+  if (!isFinite(num) || num < 0 || (unit === '%' && num > 100)) {
+    alert(unit === '%' ? 'enter a percentage between 0 and 100' : 'enter a number ≥ 0');
+    return;
+  }
+  const payload = { ...riskCfg };
+  payload[key] = unit === '%' ? +(num / 100).toFixed(8) : num;
+  btn.disabled = true;
+  try {
+    riskCfg = await api('/api/risk', { method: 'PUT', body: JSON.stringify(payload) });
+    renderRisk(riskCfg);
+    refresh();   // the right rail re-reads the limits immediately
   } catch (e) { alert('save failed: ' + String(e.message || e)); }
   finally { btn.disabled = false; }
 }
