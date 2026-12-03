@@ -1,0 +1,18 @@
+# WHICH LLM runs each job — managed from the UI.
+# Policy (owner): every job starts on a strong model to PROVE it is
+# autonomous and intelligent, then gets engineered down to the lower model
+# that keeps the behavior. `jobs` entries override `default`.
+# Provider policy: free cloud only.
+#
+# Empty = "use default" (set the default from the UI once keys are in).
+
+default:
+  provider: ""
+  model: ""
+
+jobs:
+  scout:      { provider: "", model: "" }
+  trade:      { provider: "", model: "" }
+  strategies: { provider: "", model: "" }
+  trash:      { provider: "", model: "" }
+  judge:      { provider: "", model: "" }   # judges source data points (equal treatment)

@@ -7,4 +7,5 @@ repository.workspace = true
 
 [dependencies]
 serde.workspace = true
+serde_yaml.workspace = true
 chrono.workspace = true

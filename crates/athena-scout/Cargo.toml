@@ -1,0 +1,12 @@
+[package]
+name = "athena-scout"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+athena-core.workspace = true
+
+[dev-dependencies]
+serde_yaml.workspace = true

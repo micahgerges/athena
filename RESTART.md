@@ -1,0 +1,154 @@
+# Athena v2 — restart blueprint (2026-12-03)
+
+Owner mandate: **keep the UI/style, rebuild everything else.**
+Labels: **[FIRM]** = stated definitively, built exactly. **[DIR]** = direction /
+example — stays loose until confirmed, never hard-coded as spec.
+
+## Working rules (from the restart conversation)
+
+- Loose ideas stay loose. Typed examples are direction, not requirements.
+- Firm things are firm. No creative liberties.
+- The risk gate stays absolute — AI may only shrink risk, never widen it.
+- One organization, distinct boxes, everything running fits a box, nothing
+  slips between them.
+
+## Mandate [FIRM]
+
+- **Rust-first.** Python only where it is legitimately better/faster/cleaner.
+- **API-first, user-friendly.** Every rule, variable, LLM, API key, source
+  and toggle is set through the API and managed from the UI.
+- **LLM-driven jobs.** Each job runs on an LLM to start (strong model, to
+  prove autonomy), then is engineered down to a lower model per job.
+- **Organized split** of the whole trading process, start to finish,
+  including self-improvement.
+- **Kept:** dashboard look (themes, fonts, layout, toggle style).
+  **Gone:** everything else.
+
+## WHAT we trade — `config/categories.yaml` (UI toggles) [FIRM]
+
+```
+stocks                 — incl. ETFs like the S&P500 · venue: Alpaca
+                         INERT until the owner opens an account
+                         (build what can be built; never enable)
+crypto                 — venue: a good DEX, or multiple if needed
+  ├─ pairs             (like Bitcoin/USD)
+  └─ memecoins
+```
+
+- Subcategory toggles use the same switch style as the current settings menu.
+- Everything applies equally to every category. The only differences: where
+  things are **found**, where they're **traded**, which **strategies** apply.
+- More categories later. Instruments start empty — scout fills them.
+
+## HOW we trade — four jobs [FIRM] (one daemon runs all four)
+
+```
+sources (UI) ─┐
+autonomous ───┼──► SCOUT ──► candidates ──► ANALYSIS/TRADE ──► gate ──► venue
+search [DIR]  │        ▲                        ▲   │
+              │        │                        │   └── rejected ──► TRASH
+              │   STRATEGIES ── approved ───────┘
+              │        ▲   │
+              │        └───┴── rejected (strategy/idea/fix) ──► TRASH
+```
+
+**SCOUTING** — go out and find stocks/coins worth trading.
+- Searches only what's toggled on [FIRM].
+- Researches — especially memecoin criteria — and decides worth-trading [FIRM].
+- Pulls from data sources. Sources are **addable, visible, equal (yet judged
+  by an LLM), manageable from the UI** [FIRM]. Example sources [DIR]:
+  fomo.family (someone I follow bought a coin), London Strategic Edge,
+  politician / large-company trading.
+- Output: `core::Candidate` → trade. Scout rejections → trash.
+
+**ANALYSIS / TRADE** — reads the data (meme media included) like English:
+how much, which timeframe, how long to hold, when to close, execution —
+everything about the actual trade [FIRM]. Based on rules (UI), datapoints
+(UI — the current models count as datapoints) and STRATEGIES output.
+Every order intent passes the risk gate before execution [FIRM].
+
+**STRATEGIES** [FIRM] —
+- find strategies (UI-manageable datapoints + autonomous searching),
+- test as many in parallel as possible: backtests, forward tests,
+  walk-forward tests, one-variable-at-a-time tests,
+- self-improvement loop: hypothesis → test → correction → new prompt → repeat,
+- optimize and tune.
+Approved → trade. Rejected → trash. The loop may **never** write
+`risk.yaml` / `memecoin_rules.yaml` (anti-reward-hacking, owner-owned).
+
+**TRASH** [FIRM] — every rejected strategy, trade, idea or fix goes here
+with its reason, kept for the future self-improvement loop. Queryable.
+
+**LLM per job** [FIRM] — strong model to start, then engineered down to the
+cheapest model that preserves behavior. Assignment lives in
+`config/models.yaml`, UI-managed. Provider policy: free cloud only (the
+standing brain rule).
+
+## Manageability layer (all through API → UI) [FIRM]
+
+| file | contents |
+|---|---|
+| `config/categories.yaml` | category tree + toggles |
+| `config/sources.yaml` | source registry: add / edit / toggle / test |
+| `config/models.yaml` | model per job (+ judge) |
+| `config/*.yaml` (existing rules) | served through `/api/config/*` |
+| `config/risk.yaml` | **owner-owned** — self-improvement can never write it |
+| `config/memecoin_rules.yaml` | owner-owned thresholds |
+| keys | written via UI, stored gitignored (`data/api_keys.json`, `.env`) |
+
+Planned API surface (the only door; the UI is a client):
+
+```
+GET/PUT /api/config/{file}        allowlisted files, generic
+GET/PUT /api/categories
+GET/PUT /api/sources
+GET/PUT /api/models
+GET     /api/jobs                 scout/trade/strategies/trash status
+POST    /api/jobs/{id}/{action}   run / pause / retry
+GET     /api/candidates  /api/strategies  /api/trash  /api/trades
++ auth (v1 session pattern), status/events/notify as needed
+```
+
+## Code organization (cargo workspace, one process)
+
+```
+crates/
+  athena-core        vocabulary (Bar/Signal/OrderIntent kept) + pipeline
+                     contracts (Candidate, Rejection, StrategyRecord,
+                     JobStatus) + config schema
+  athena-risk        KEPT UNTOUCHED — the absolute gate
+  athena-journal     trade journal (kept)
+  athena-scout       job box
+  athena-trade       job box: analysis → decision → gate → execution
+  athena-strategies  job box: find/test/tune/self-improve
+  athena-trash       job box: reasoned rejections
+  athena-llm         per-job model assignment + client
+  athena-venues      alpaca (inert) + dex (TBD)
+  athena-api         axum router: THE door
+  athena-daemon      v1 — keeps running until v2 swaps in, then deleted
+
+research/ (python)  the ONE justified island: backtest / walk-forward /
+                     sweep math (pandas ecosystem is legitimately better),
+                     called by the strategies job — not spawned as
+                     free-running processes the way v1 did.
+```
+
+## What dies when v2 swaps in
+
+Python agent passes as separate processes (scout/agent/analyze/decision
+schedulers), the scattered schedulers, v1's main.rs route table, the v1
+paper/exit loop as-is. The dashboard's **look** survives; its wiring gets
+repointed at the v2 API.
+
+## Open items (NOT decided — research before building)
+
+- **DEX venue** for pairs: spot swaps (Jupiter/Orca), native-BTC routes
+  (THORChain class), or perps (Hyperliquid class) — safety-checklist review
+  first, same as the chain-widening review.
+- **fomo.family** API specifics; **London Strategic Edge** — what it is,
+  endpoint, auth. Both are slots, not specs.
+- **Politician/company source** candidates (capitoltrades / quiver /
+  openinsider class) [DIR "maybe"].
+- **Alpaca adapter** scope while inert: config + client, no keys, no orders.
+- Auth middleware on the v2 API (reuse v1 session pattern).
+- Porting the dashboard UI onto the v2 API.

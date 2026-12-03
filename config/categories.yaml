@@ -1,0 +1,26 @@
+# WHAT we trade — the category tree. Managed from the UI (toggle switches),
+# read by the scout before it searches anything. Instruments start empty:
+# the scout fills them. See RESTART.md.
+
+categories:
+  - id: stocks
+    name: Stocks
+    enabled: true
+    venues: [alpaca]          # INERT until the owner opens an account
+    instruments: []           # incl. ETFs like the S&P500 — scout's job
+    subcategories: []
+
+  - id: crypto
+    name: Crypto
+    enabled: true
+    venues: []                # DEX venue = open item (RESTART.md)
+    instruments: []
+    subcategories:
+      - id: pairs
+        name: Pairs
+        enabled: true
+        instruments: []       # like Bitcoin/USD — scout's job
+      - id: memecoins
+        name: Memecoins
+        enabled: true
+        instruments: []

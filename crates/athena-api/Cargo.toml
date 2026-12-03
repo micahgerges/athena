@@ -1,0 +1,15 @@
+[package]
+name = "athena-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+athena-core.workspace = true
+axum.workspace = true
+tokio.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_yaml.workspace = true

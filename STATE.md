@@ -1,5 +1,12 @@
 # Athena — State of the System
 
+> **⚠2026-12-03: Athena is being rebuilt (v2).** The direction and the new
+> organization live in **RESTART.md** — that is the anchor document now.
+> This file describes the v1 system, which keeps running until v2 swaps in
+> (then it gets rewritten). Owner mandate: keep the UI/style, rebuild
+> everything else; Rust-first; everything UI-manageable; four LLM job boxes
+> (scout / trade / strategies / trash).
+
 > Living document. Read this first, always. Updated2026-12-02.
 > Repo: `/bulk/athena` · dashboard: `:7788` · paper account: $1,000
 

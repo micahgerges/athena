@@ -5,6 +5,14 @@ members = [
     "crates/athena-risk",
     "crates/athena-journal",
     "crates/athena-daemon",
+    # v2 boxes (RESTART.md) — one process, distinct crates
+    "crates/athena-api",
+    "crates/athena-scout",
+    "crates/athena-trade",
+    "crates/athena-strategies",
+    "crates/athena-trash",
+    "crates/athena-llm",
+    "crates/athena-venues",
 ]
 
 [workspace.package]

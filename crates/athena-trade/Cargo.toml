@@ -1,0 +1,12 @@
+[package]
+name = "athena-trade"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+athena-core.workspace = true
+# Compiler-enforced contract: trade CANNOT exist without the gate. Every
+# OrderIntent passes RiskGate::evaluate before any executor sees it.
+athena-risk.workspace = true

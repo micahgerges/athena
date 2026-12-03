@@ -1,0 +1,30 @@
+# WHERE scout looks — the data-source registry. Add / edit / toggle / test
+# from the UI. Every source is EQUAL: no rank, no privilege — an LLM judges
+# each data point on its merits (owner: "addable, visible equal (yet judged
+# by an LLM)").
+#
+# Seeded entries below are SLOTS from the restart conversation (direction,
+# not spec) — disabled until their details are confirmed. See RESTART.md.
+
+sources:
+  - id: fomo-family
+    name: FOMO Family (followed wallets)
+    kind: api
+    endpoint: ""              # API details = open item
+    enabled: false
+    notes: >-
+      [DIR] Notify when someone I follow buys a coin. Endpoint/auth TBD.
+
+  - id: london-strategic-edge
+    name: London Strategic Edge
+    kind: feed
+    endpoint: ""              # what it is / endpoint = open item
+    enabled: false
+    notes: "[DIR] Named by the owner as a stock data source. Details TBD."
+
+  - id: insider-trading
+    name: Politician / large-company trading
+    kind: filing
+    endpoint: ""              # capitoltrades / quiver / openinsider class
+    enabled: false
+    notes: "[DIR] Owner: 'heck maybe' — a maybe, not a commitment. Details TBD."

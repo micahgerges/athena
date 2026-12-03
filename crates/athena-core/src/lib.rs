@@ -2,9 +2,15 @@
 //!
 //! Everything that crosses a module boundary lives here, so the risk gate,
 //! journal, and daemon all agree on one vocabulary.
+//!
+//! v2 adds the pipeline contracts: what flows between the four job boxes
+//! (scout → trade, strategies → trade, anything → trash) and the
+//! UI-manageable config schema. See `RESTART.md`.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+
+pub mod config;
 
 /// Trading pair in canonical form, e.g. `"BTC/USDC"`.
 pub type Pair = String;
@@ -98,4 +104,110 @@ impl AccountState {
             .map(|p| p.notional)
             .sum()
     }
+}
+
+// ---------------------------------------------------------------- pipeline
+// v2 contracts: what flows between the job boxes. If it isn't one of these,
+// it can't cross a box boundary — nothing slips in between.
+
+/// Scout output: something found, and whether it's worth trading.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Candidate {
+    pub id: String,
+    /// Top-level category id (`stocks`, `crypto`, …) — only enabled
+    /// categories are ever scouted.
+    pub category: String,
+    /// Subcategory id (`pairs`, `memecoins`, …), if the category has them.
+    #[serde(default)]
+    pub subcategory: Option<String>,
+    /// `BTC/USD`, `NVDA`, a token mint — whatever the venue calls it.
+    pub symbol: String,
+    #[serde(default)]
+    pub name: String,
+    /// Which configured sources surfaced it (all equal — an LLM judged
+    /// the data point, not the source's rank).
+    #[serde(default)]
+    pub source_ids: Vec<String>,
+    /// The scout's research summary (memecoin criteria, stock context).
+    #[serde(default)]
+    pub summary: String,
+    pub state: CandidateState,
+    pub found_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CandidateState {
+    /// Found, not yet judged.
+    New,
+    /// Scout's verdict: worth trading → handed to ANALYSIS/TRADE.
+    Qualified,
+    /// Scout's verdict: not worth trading → TRASH with a reason.
+    Rejected,
+}
+
+/// One reasoned rejection. The whole point of TRASH: keep the *why*, so a
+/// future self-improvement loop can learn from what was turned down.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Rejection {
+    pub id: String,
+    pub kind: RejectionKind,
+    /// Id of the rejected thing (candidate / strategy / trade / idea / fix).
+    pub subject_id: String,
+    /// Why it was rejected — mandatory, human-readable.
+    pub reason: String,
+    /// Job (and model) that made the call.
+    pub decided_by: String,
+    pub ts: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RejectionKind {
+    Strategy,
+    Trade,
+    Idea,
+    Fix,
+    Candidate,
+}
+
+/// A strategy as it moves through STRATEGIES: found → tested → tuned.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StrategyRecord {
+    pub id: String,
+    pub name: String,
+    /// Where it came from (configured source id, or `autonomous` search).
+    #[serde(default)]
+    pub source: String,
+    pub status: StrategyStatus,
+    /// Test evidence / tuning notes.
+    #[serde(default)]
+    pub notes: String,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StrategyStatus {
+    Idea,
+    Candidate,
+    Testing,
+    Proven,
+    Rejected,
+    Live,
+}
+
+/// Runtime status of one job box — served by `/api/jobs`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JobStatus {
+    /// `scout` | `trade` | `strategies` | `trash`
+    pub id: String,
+    pub state: JobState,
+    #[serde(default)]
+    pub detail: String,
+    pub last_run: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum JobState {
+    Stopped,
+    Running,
+    Error,
 }

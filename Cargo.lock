@@ -81,11 +81,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "athena-api"
+version = "0.1.0"
+dependencies = [
+ "athena-core",
+ "axum",
+ "serde",
+ "serde_yaml",
+ "tokio",
+]
+
+[[package]]
 name = "athena-core"
 version = "0.1.0"
 dependencies = [
  "chrono",
  "serde",
+ "serde_yaml",
 ]
 
 [[package]]
@@ -120,6 +132,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "athena-llm"
+version = "0.1.0"
+dependencies = [
+ "athena-core",
+ "thiserror",
+]
+
+[[package]]
 name = "athena-risk"
 version = "0.1.0"
 dependencies = [
@@ -129,6 +149,44 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "thiserror",
+]
+
+[[package]]
+name = "athena-scout"
+version = "0.1.0"
+dependencies = [
+ "athena-core",
+ "serde_yaml",
+]
+
+[[package]]
+name = "athena-strategies"
+version = "0.1.0"
+dependencies = [
+ "athena-core",
+]
+
+[[package]]
+name = "athena-trade"
+version = "0.1.0"
+dependencies = [
+ "athena-core",
+ "athena-risk",
+]
+
+[[package]]
+name = "athena-trash"
+version = "0.1.0"
+dependencies = [
+ "athena-core",
+]
+
+[[package]]
+name = "athena-venues"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_yaml",
 ]
 
 [[package]]

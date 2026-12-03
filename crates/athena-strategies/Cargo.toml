@@ -1,0 +1,9 @@
+[package]
+name = "athena-strategies"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+athena-core.workspace = true
