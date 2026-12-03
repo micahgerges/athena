@@ -354,6 +354,12 @@
     padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; }
   .jt-row .site { font-family: var(--font-mono); min-width: 110px;
     color: var(--txt); }
+  .jt-row .jt-head { display: flex; gap: 8px; align-items: baseline;
+    flex-wrap: wrap; }
+  .jt-row .jt-head b { font-family: var(--font-mono); font-weight: 600; }
+  .jt-row .jt-controls { display: flex; gap: 8px; align-items: center;
+    margin-top: 6px; flex-wrap: wrap; }
+  .jt-row .jt-controls input.mod { flex: 1; min-width: 150px; }
   .jt-row input { background: var(--bg); border: 1px solid var(--line);
     color: var(--txt); border-radius: 8px; padding: 5px 8px; font-size: 12px; }
   .jt-row input.budget { width: 92px; }
@@ -693,7 +699,7 @@ try {
     </tr></thead>
     <tbody id="roster"><tr><td colspan="7" class="ts">loading…</td></tr></tbody>
   </table>
-  <div class="ls-head">Judgment points <span class="dim" style="font-weight:400">· the only places a model is ever called — budget 0 = no calls (fail closed)</span></div>
+  <div class="ls-head">Judgment points <span class="dim" style="font-weight:400">· the only5 places a model can spend money — budget 0 = that call is off. Edits persist for when each site is wired; live calls follow .env today.</span></div>
   <div id="jtPanel"><div class="ts">loading…</div></div>
   </section>
 
@@ -3080,19 +3086,38 @@ document.getElementById('trashChips').addEventListener('click', ev => {
 });
 
 // ---- judgment points (Models view: the only LLM call sites) ----
+// ---- judgment points (Models: the only LLM call sites) ----
+// Plain purpose + honest live status per point — the call sites still
+// read .env until each is wired to models.yaml (the header says so).
+const JT_INFO = {
+  'scout-assess': ["the judge on researched coins — take / watch / reject", 'live · env-driven'],
+  'trade-decide': ['sizes and times the trade when a candidate qualifies', 'not built yet'],
+  'exit-review': ['watches open positions — may exit early, never opens', 'live · env-driven'],
+  'reflect': ['nightly post-mortem — rules and hypotheses only', 'live · nightly'],
+  'chat': ['Ask Athena', 'live · env-driven'],
+};
+
 function renderJudgment() {
   const p = document.getElementById('jtPanel');
   if (!modelsCfg) { p.innerHTML = '<div class="ts">no models config</div>'; return; }
   const sites = Object.keys(modelsCfg.jobs || {});
   p.innerHTML = sites.map(site => {
     const m = modelsCfg.jobs[site] || {};
-    return `<div class="jt-row" data-site="${esc(site)}">` +
-      `<span class="site">${esc(site)}</span>` +
-      `<input class="prov" placeholder="provider" maxlength="80" value="${esc(m.provider || '')}">` +
-      `<input class="mod" placeholder="model" maxlength="120" style="flex:1;min-width:150px" value="${esc(m.model || '')}">` +
-      `<input class="budget" type="number" min="0" title="Daily call cap — 0 = no calls (fail closed)" value="${Number(m.daily_budget ?? 0)}">` +
-      `<button class="hbtn" onclick="saveJudgment(this)">Save</button>` +
-      `<span class="dim" style="font-size:11px">0 = no calls</span></div>`;
+    const info = JT_INFO[site] || ['', ''];
+    const live = String(info[1]).startsWith('live');
+    return `<div class="jt-row" data-site="${esc(site)}">
+      <div class="jt-head"><b>${esc(site)}</b>
+        <span class="dim">${esc(info[0])}</span>
+        <span class="${live ? 'pos' : 'ts'}">${esc(info[1])}</span></div>
+      <div class="jt-controls">
+        <input class="mod" maxlength="120" placeholder="model — follows .env until wired"
+               value="${esc(m.model || '')}">
+        <input class="budget" type="number" min="0" title="Daily call cap — 0 = this call is off"
+               value="${Number(m.daily_budget ?? 0)}">
+        <span class="dim" style="font-size:11px">calls/day</span>
+        <button class="hbtn" onclick="saveJudgment(this)">Save</button>
+      </div>
+    </div>`;
   }).join('') || '<div class="ts">no judgment points configured</div>';
 }
 
@@ -3106,7 +3131,7 @@ async function saveJudgment(btn) {
   const site = row.dataset.site;
   if (!modelsCfg.jobs) modelsCfg.jobs = {};
   modelsCfg.jobs[site] = {
-    provider: row.querySelector('.prov').value.trim(),
+    provider: (modelsCfg.jobs[site] || {}).provider || '',   // not exposed — kept as-is
     model: row.querySelector('.mod').value.trim(),
     daily_budget: Math.max(0, parseInt(row.querySelector('.budget').value, 10) || 0),
   };
