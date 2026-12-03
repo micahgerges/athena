@@ -338,6 +338,16 @@
   .ls-head { font-family: var(--font-serif); font-size: 15.5px;
     font-weight: 600; color: var(--dim); margin: 2px 0 10px; }
   .ls-head .tv { font-family: var(--font-mono); font-weight: 400; }
+  /* v2 pipeline panels (Jobs view + judgment points) */
+  .jt-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+    padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+  .jt-row .site { font-family: var(--font-mono); min-width: 110px;
+    color: var(--txt); }
+  .jt-row input { background: var(--bg); border: 1px solid var(--line);
+    color: var(--txt); border-radius: 8px; padding: 5px 8px; font-size: 12px; }
+  .jt-row input.budget { width: 92px; }
+  .job-card .hbtn { margin-top: 8px; }
+  .switch-row .sw { cursor: pointer; }
   .sd-rules { margin: 6px 0 10px; padding-left: 18px; }
   .sd-rules li { font-size: 13px; line-height: 1.6; color: var(--txt);
     margin-bottom: 5px; }
@@ -592,6 +602,7 @@ try {
   </div>
   <a class="nav-item" data-view="trading">Trading</a>
   <a class="nav-item" data-view="hunter">Hunter</a>
+  <a class="nav-item" data-view="jobs">Jobs</a>
   <a class="nav-item" data-view="strategies">Strategies</a>
   <a class="nav-item" data-view="models">Models</a>
   <a class="nav-item" data-view="intel">Intel</a>
@@ -659,6 +670,8 @@ try {
     </tr></thead>
     <tbody id="roster"><tr><td colspan="7" class="ts">loading…</td></tr></tbody>
   </table>
+  <div class="ls-head">Judgment points <span class="dim" style="font-weight:400">· the only places a model is ever called — budget 0 = no calls (fail closed)</span></div>
+  <div id="jtPanel"><div class="ts">loading…</div></div>
   </section>
 
   <section class="view" id="view-chat" data-title="Chat">
@@ -721,6 +734,32 @@ try {
   <table style="margin-top:8px">
     <thead><tr><th>age</th><th>coin</th><th>verdict</th><th>conviction</th><th>size×</th><th>why</th></tr></thead>
     <tbody id="hunterRows"><tr><td colspan="6" class="ts">loading…</td></tr></tbody>
+  </table>
+  </section>
+
+  <section class="view" id="view-jobs" data-title="Jobs &amp; pipeline">
+  <div class="grid" id="jobCards"><div class="card"><div class="v">–</div></div></div>
+  <div class="ls-head">What we trade <span class="dim" style="font-weight:400">· toggles are live — scout only searches what's on</span></div>
+  <div id="catPanel"><div class="ts">loading…</div></div>
+  <div class="ls-head">Scout sources <span class="dim" style="font-weight:400">· all equal — an LLM judges the data, not the rank</span></div>
+  <div id="srcPanel"><div class="ts">loading…</div></div>
+  <div class="ls-head">Candidate queue</div>
+  <table>
+    <thead><tr><th>found</th><th>symbol</th><th>category</th><th>state</th><th>sources</th><th>summary</th></tr></thead>
+    <tbody id="candRows"><tr><td colspan="6" class="ts">loading…</td></tr></tbody>
+  </table>
+  <div class="ls-head">Trash <span class="dim" style="font-weight:400">· every reasoned rejection — kept for the self-improvement loop</span></div>
+  <div class="controls" id="trashChips" style="margin-bottom:8px">
+    <span class="chip click active" data-kind="">All</span>
+    <span class="chip click" data-kind="Strategy">Strategies</span>
+    <span class="chip click" data-kind="Trade">Trades</span>
+    <span class="chip click" data-kind="Idea">Ideas</span>
+    <span class="chip click" data-kind="Fix">Fixes</span>
+    <span class="chip click" data-kind="Candidate">Candidates</span>
+  </div>
+  <table>
+    <thead><tr><th>kind</th><th>subject</th><th>why</th><th>decided by</th><th>when</th></tr></thead>
+    <tbody id="trashRows"><tr><td colspan="5" class="ts">loading…</td></tr></tbody>
   </table>
   </section>
 
@@ -2222,7 +2261,7 @@ async function refresh() {
     const [s, ev] = await Promise.all([api('/api/status'), api('/api/events?limit=40')]);
     offlineNoted = false;
     renderStatus(s); renderFeed(ev);
-    loadRoster(); loadPaper(); loadCopy(); loadHunter(); loadStrategies(); // own try/catch inside — never fails the refresh
+    loadRoster(); loadPaper(); loadCopy(); loadHunter(); loadStrategies(); loadJobs(); // own try/catch inside — never fails the refresh
     renderProcesses();   // uses whatever the loaders have cached (refreshes next tick)
   } catch (e) {
     const dot = document.getElementById('statusDot');
@@ -2254,7 +2293,7 @@ async function act(name) {
 // ---------- left-nav view switching (Claude-style rail) ----------
 let currentView = 'trading';
 function showView(v) {
-  const valid = ['trading', 'hunter', 'strategies', 'models', 'chat', 'intel', 'activity'];
+  const valid = ['trading', 'hunter', 'jobs', 'strategies', 'models', 'chat', 'intel', 'activity'];
   if (!valid.includes(v)) v = 'trading';
   currentView = v;
   localStorage.setItem('athena_view', v);
@@ -2274,6 +2313,9 @@ function showView(v) {
     // chart engines were possibly booted into a hidden box — force a re-fit
     try { if (kc) kc.resize(); } catch (e) {}
   }
+  // v2 panels load on entry (config reads — not part of the5s heartbeat)
+  if (v === 'jobs') { loadCats(); loadSrcs(); loadCands(); loadTrash(); }
+  if (v === 'models') loadJudgment();
 }
 document.querySelectorAll('.nav-item').forEach(n => {
   n.addEventListener('click', () => showView(n.dataset.view));
@@ -2634,6 +2676,206 @@ async function doLogin() {
     btn.disabled = false;
   }
 }
+// ---------- v2 pipeline (RESTART.md): jobs, categories, sources,
+// candidates, trash, judgment points. Plain English, no jargon.
+// (HTML escaping reuses the existing esc() helper.)
+let catTree = null, srcReg = null, modelsCfg = null, trashKind = '';
+
+const JOB_LABELS = { scout: 'Scout', trade: 'Analysis / trade',
+  strategies: 'Strategies', trash: 'Trash' };
+
+async function loadJobs() {
+  try {
+    const jobs = await api('/api/jobs');
+    document.getElementById('jobCards').innerHTML = jobs.map(j => {
+      const st = j.state === 'Running' ? 'running'
+        : j.state === 'Error' ? 'error' : 'stopped';
+      const cls = j.state === 'Running' ? 'pos'
+        : j.state === 'Error' ? 'neg' : '';
+      const btn = j.state === 'Running'
+        ? `<button class="hbtn" onclick="jobAct('${j.id}','pause')">Pause</button>`
+        : `<button class="hbtn" onclick="jobAct('${j.id}','resume')">Resume</button>`;
+      const when = j.last_run ? new Date(j.last_run).toLocaleTimeString() : 'not yet';
+      return `<div class="card job-card"><div class="k">${esc(JOB_LABELS[j.id] || j.id)}</div>` +
+        `<div class="v ${cls}">${st}</div>` +
+        `<div class="s">${esc(j.detail)}</div>` +
+        `<div class="ts">last tick ${when}</div>${btn}</div>`;
+    }).join('');
+  } catch (e) { console.error('jobs', e); }
+}
+
+async function jobAct(id, action) {
+  if (action === 'pause' &&
+      !confirm(`Pause the ${JOB_LABELS[id] || id} job? Its loop stops ticking until resumed.`)) return;
+  try { await api(`/api/jobs/${id}/${action}`, { method: 'POST' }); }
+  catch (e) { alert(String(e.message || e)); }
+  loadJobs();
+}
+
+// ---- categories (the toggles: scout only searches what's on) ----
+function renderCats() {
+  const p = document.getElementById('catPanel');
+  if (!catTree || !catTree.categories) {
+    p.innerHTML = '<div class="ts">no categories config</div>'; return;
+  }
+  p.innerHTML = catTree.categories.map(cat => `
+    <div class="switch-row">
+      <span><b>${esc(cat.name)}</b> <span class="dim">· ${esc((cat.venues || []).join(', ') || 'no venue')} · ${(cat.instruments || []).length} instruments</span></span>
+      <span class="sw ${cat.enabled ? 'on' : ''}" role="switch"
+            aria-checked="${!!cat.enabled}" data-cat="${esc(cat.id)}"
+            title="Toggle the whole ${esc(cat.name)} category"></span>
+    </div>` +
+    (cat.subcategories || []).map(sub => `
+    <div class="switch-row" style="padding-left:24px">
+      <span>${esc(sub.name)} <span class="dim">· ${(sub.instruments || []).length} instruments</span></span>
+      <span class="sw ${sub.enabled ? 'on' : ''}" role="switch"
+            aria-checked="${!!sub.enabled}" data-cat="${esc(cat.id)}" data-sub="${esc(sub.id)}"
+            title="Toggle ${esc(sub.name)}"></span>
+    </div>`).join('')).join('');
+}
+
+async function loadCats() {
+  try { catTree = await api('/api/categories'); renderCats(); }
+  catch (e) { console.error('categories', e); }
+}
+
+async function saveCats() {
+  try { catTree = await api('/api/categories',
+    { method: 'PUT', body: JSON.stringify(catTree) }); renderCats(); }
+  catch (e) { alert('save failed: ' + String(e.message || e)); loadCats(); }
+}
+
+document.getElementById('catPanel').addEventListener('click', ev => {
+  const sw = ev.target.closest('.sw'); if (!sw || !catTree) return;
+  const cat = (catTree.categories || []).find(c => c.id === sw.dataset.cat);
+  if (!cat) return;
+  const node = sw.dataset.sub
+    ? (cat.subcategories || []).find(s => s.id === sw.dataset.sub) : cat;
+  if (!node) return;
+  node.enabled = !node.enabled;
+  saveCats();
+});
+
+// ---- scout sources (all equal, UI-manageable) ----
+function renderSrcs() {
+  const p = document.getElementById('srcPanel');
+  if (!srcReg) { p.innerHTML = '<div class="ts">no sources config</div>'; return; }
+  p.innerHTML = (srcReg.sources || []).map(s => {
+    const where = s.endpoint ? esc(s.endpoint) : 'no endpoint yet';
+    const note = s.notes ? ' — ' + esc(String(s.notes).slice(0, 150)) : '';
+    return `
+    <div class="switch-row">
+      <span><b>${esc(s.name)}</b> <span class="dim">· ${esc(s.kind)} · ${where}${note}</span></span>
+      <span class="sw ${s.enabled ? 'on' : ''}" role="switch"
+            aria-checked="${!!s.enabled}" data-src="${esc(s.id)}"
+            title="Toggle this source"></span>
+    </div>`;
+  }).join('') || '<div class="ts">no sources yet</div>';
+}
+
+async function loadSrcs() {
+  try { srcReg = await api('/api/sources'); renderSrcs(); }
+  catch (e) { console.error('sources', e); }
+}
+
+async function saveSrcs() {
+  try { srcReg = await api('/api/sources',
+    { method: 'PUT', body: JSON.stringify(srcReg) }); renderSrcs(); }
+  catch (e) { alert('save failed: ' + String(e.message || e)); loadSrcs(); }
+}
+
+document.getElementById('srcPanel').addEventListener('click', ev => {
+  const sw = ev.target.closest('.sw'); if (!sw || !srcReg) return;
+  const src = (srcReg.sources || []).find(s => s.id === sw.dataset.src);
+  if (!src) return;
+  src.enabled = !src.enabled;
+  saveSrcs();
+});
+
+// ---- candidate queue ----
+async function loadCands() {
+  try {
+    const rows = await api('/api/candidates');
+    document.getElementById('candRows').innerHTML = rows.length
+      ? rows.map(c => {
+          const age = c.found_at
+            ? Math.max(0, Math.round((Date.now() - new Date(c.found_at).getTime()) / 60000)) : '?';
+          const cls = c.state === 'Qualified' ? 'pos'
+            : c.state === 'Rejected' ? 'neg' : '';
+          const cat = c.subcategory ? `${c.category}/${c.subcategory}` : c.category;
+          return `<tr><td class="ts">${age}m</td><td class="kind">${esc(c.symbol)}</td>` +
+            `<td class="ts">${esc(cat)}</td><td class="${cls}">${esc(c.state)}</td>` +
+            `<td class="ts">${esc((c.source_ids || []).join(', '))}</td>` +
+            `<td>${esc(String(c.summary || '').slice(0, 160))}</td></tr>`;
+        }).join('')
+      : '<tr><td colspan="6" class="ts">queue empty — the scout qualifies candidates here</td></tr>';
+  } catch (e) { console.error('candidates', e); }
+}
+
+// ---- trash (every reasoned rejection) ----
+async function loadTrash() {
+  try {
+    const q = trashKind ? `?kind=${encodeURIComponent(trashKind)}` : '';
+    const rows = await api('/api/trash' + q);
+    document.getElementById('trashRows').innerHTML = rows.length
+      ? rows.map(r => {
+          const when = r.ts ? new Date(r.ts).toLocaleString() : '';
+          return `<tr><td class="kind">${esc(r.kind)}</td><td>${esc(r.subject_id)}</td>` +
+            `<td>${esc(r.reason)}</td><td class="ts">${esc(r.decided_by)}</td>` +
+            `<td class="ts">${when}</td></tr>`;
+        }).join('')
+      : '<tr><td colspan="5" class="ts">nothing rejected yet</td></tr>';
+  } catch (e) { console.error('trash', e); }
+}
+
+document.getElementById('trashChips').addEventListener('click', ev => {
+  const c = ev.target.closest('.chip'); if (!c) return;
+  document.querySelectorAll('#trashChips .chip')
+    .forEach(x => x.classList.toggle('active', x === c));
+  trashKind = c.dataset.kind || '';
+  loadTrash();
+});
+
+// ---- judgment points (Models view: the only LLM call sites) ----
+function renderJudgment() {
+  const p = document.getElementById('jtPanel');
+  if (!modelsCfg) { p.innerHTML = '<div class="ts">no models config</div>'; return; }
+  const sites = Object.keys(modelsCfg.jobs || {});
+  p.innerHTML = sites.map(site => {
+    const m = modelsCfg.jobs[site] || {};
+    return `<div class="jt-row" data-site="${esc(site)}">` +
+      `<span class="site">${esc(site)}</span>` +
+      `<input class="prov" placeholder="provider" maxlength="80" value="${esc(m.provider || '')}">` +
+      `<input class="mod" placeholder="model" maxlength="120" style="flex:1;min-width:150px" value="${esc(m.model || '')}">` +
+      `<input class="budget" type="number" min="0" title="Daily call cap — 0 = no calls (fail closed)" value="${Number(m.daily_budget ?? 0)}">` +
+      `<button class="hbtn" onclick="saveJudgment(this)">Save</button>` +
+      `<span class="dim" style="font-size:11px">0 = no calls</span></div>`;
+  }).join('') || '<div class="ts">no judgment points configured</div>';
+}
+
+async function loadJudgment() {
+  try { modelsCfg = await api('/api/models'); renderJudgment(); }
+  catch (e) { console.error('models', e); }
+}
+
+async function saveJudgment(btn) {
+  const row = btn.closest('.jt-row');
+  const site = row.dataset.site;
+  if (!modelsCfg.jobs) modelsCfg.jobs = {};
+  modelsCfg.jobs[site] = {
+    provider: row.querySelector('.prov').value.trim(),
+    model: row.querySelector('.mod').value.trim(),
+    daily_budget: Math.max(0, parseInt(row.querySelector('.budget').value, 10) || 0),
+  };
+  btn.disabled = true;
+  try {
+    modelsCfg = await api('/api/models',
+      { method: 'PUT', body: JSON.stringify(modelsCfg) });
+    renderJudgment();
+  } catch (e) { alert('save failed: ' + String(e.message || e)); }
+  finally { btn.disabled = false; }
+}
+
 bootAuth();
 </script>
 </body>

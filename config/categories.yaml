@@ -1,29 +1,28 @@
-# WHAT we trade — the category tree. Managed from the UI (toggle switches),
-# read by the scout before it searches anything. Instruments start empty:
-# the scout fills them. See RESTART.md.
-
 categories:
-  - id: stocks
-    name: Stocks
+- id: stocks
+  name: Stocks
+  enabled: true
+  venues:
+  - alpaca
+  instruments: []
+  subcategories: []
+- id: crypto
+  name: Crypto
+  enabled: true
+  venues:
+  - kraken
+  - geckoterminal
+  instruments: []
+  subcategories:
+  - id: pairs
+    name: Pairs
     enabled: true
-    venues: [alpaca]          # INERT until the owner opens an account
-    instruments: []           # incl. ETFs like the S&P500 — scout's job
-    subcategories: []
-
-  - id: crypto
-    name: Crypto
-    enabled: true
-    # For now = whatever v1 paper trading used (owner,2026-12-03):
-    # pairs on Kraken, memecoins on GeckoTerminal — data + simulated
-    # fills. The real-DEX choice is deferred to go-live (RESTART.md).
-    venues: [kraken, geckoterminal]
+    venues: []
     instruments: []
-    subcategories:
-      - id: pairs
-        name: Pairs
-        enabled: true
-        instruments: []       # like Bitcoin/USD — scout's job
-      - id: memecoins
-        name: Memecoins
-        enabled: true
-        instruments: []
+    subcategories: []
+  - id: memecoins
+    name: Memecoins
+    enabled: true
+    venues: []
+    instruments: []
+    subcategories: []

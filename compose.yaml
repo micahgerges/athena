@@ -31,7 +31,10 @@ services:
     env_file:
       - ./.env   # LLM_* + DASHBOARD_TOKEN + HELIUS_API_KEY + FOMOAPI_KEY
     volumes:
-      - ./config:/app/config:ro
+      # rw (owner,2026-12-03): v2's whole point is UI-managed config —
+      # the API writes categories/sources/models behind auth. v1 only
+      # ever reads config (its own writes go to data/).
+      - ./config:/app/config
       - ./data:/app/data
       - ./.env:/app/.env:ro
       # Read-only anchor from JARVIS: approved-owner Signal UUID so alerts
