@@ -1454,7 +1454,13 @@ function explorerUrl(pair, chain) {
     arbitrum: 'https://arbiscan.io/token/',
     linea: 'https://lineascan.build/token/',
   };
-  return evm[chain] ? evm[chain] + encodeURIComponent(pair) : null;
+  if (evm[chain]) return evm[chain] + encodeURIComponent(pair);
+  // plain crypto pairs (BTC/USD …): where it trades — TradingView page
+  if (pair.includes('/')) {
+    const tv = (tvSymbols[pair] || pair.replace('/', '')).replace(':', '-');
+    return `https://www.tradingview.com/symbols/${encodeURIComponent(tv)}/`;
+  }
+  return null; // unknown chain + on-chain mint → no honest link
 }
 
 function coinCell(pair, chain) {
@@ -1466,6 +1472,82 @@ function coinCell(pair, chain) {
     : esc(name);
 }
 
+// ---- table columns: per-table order (drag a header to reorder,
+// persisted) + click a header to sort (toggles high↔low) ----
+const ID_COLS = [
+  { key: 'coin', label: 'coin',
+    val: r => labelFor(r.pair).toLowerCase(),
+    cell: r => `<td class="kind" title="${esc(r.cfg_id)}">${coinCell(r.pair, kChain(r.cfg_id))}</td>` },
+  { key: 'pair', label: 'pair',
+    val: r => r.pair,
+    cell: r => `<td class="pair" title="${esc(r.pair)}">${shortPair(r.pair)}</td>` },
+  { key: 'kind', label: 'kind', val: r => kKind(r.cfg_id),
+    cell: r => `<td class="ts">${kKind(r.cfg_id)}</td>` },
+  { key: 'chain', label: 'chain', val: r => kChain(r.cfg_id),
+    cell: r => `<td class="ts">${kChain(r.cfg_id)}</td>` },
+];
+const COLS = {
+  open: ID_COLS.concat([
+    { key: 'qty', label: 'qty', num: true, val: r => Number(r.qty) || 0,
+      cell: r => `<td class="ts">${Number(r.qty).toFixed(6)}</td>` },
+    { key: 'entry', label: 'entry', num: true, val: r => Number(r.entry_px) || 0,
+      cell: r => `<td>${num(r.entry_px)}</td>` },
+    { key: 'now', label: 'now', num: true, val: r => r.now_px == null ? null : Number(r.now_px),
+      cell: r => `<td>${r.now_px != null ? num(r.now_px) : '–'}</td>` },
+    { key: 'unreal$', label: 'unreal $', num: true, val: r => r.unreal ?? null,
+      cell: r => `<td class="${(r.unreal ?? 0) < 0 ? 'neg' : 'pos'}">${r.unreal != null ? num(r.unreal) : '–'}</td>` },
+    { key: 'unreal%', label: 'unreal %', num: true, val: r => r.unreal_pct ?? null,
+      cell: r => `<td class="${(r.unreal_pct ?? 0) < 0 ? 'neg' : 'pos'}">${r.unreal_pct != null ? num(r.unreal_pct) + '%' : '–'}</td>` },
+    { key: 'age', label: 'age', num: true,
+      val: r => r.entry_bar ? new Date(r.entry_bar).getTime() : null,
+      cell: r => `<td class="ts">${r.entry_bar ? Math.floor((Date.now() - new Date(r.entry_bar).getTime()) / 36e5) + 'h' : '–'}</td>` },
+  ]),
+  closed: ID_COLS.concat([
+    { key: 'opened', label: 'opened', val: r => r.opened || '',
+      cell: r => `<td class="ts">${(r.opened || '').slice(5, 16)}</td>` },
+    { key: 'closed', label: 'closed', val: r => r.closed || '',
+      cell: r => `<td class="ts">${(r.closed || '').slice(5, 16)}</td>` },
+    { key: 'net', label: 'net', num: true, val: r => Number(r.net) || 0,
+      cell: r => `<td class="${r.net < 0 ? 'neg' : 'pos'}">${num(r.net)}</td>` },
+    { key: 'reason', label: 'reason', val: r => say(r.reason || ''),
+      cell: r => `<td>${say(r.reason || '–')}</td>` },
+    { key: 'equity', label: 'equity', num: true, val: r => Number(r.equity_after) || 0,
+      cell: r => `<td>${num(r.equity_after)}</td>` },
+  ]),
+};
+
+// persisted column order per table (open/closed), normalized against defs
+function loadColOrder(mode) {
+  try { return JSON.parse(localStorage.getItem('athena_cols_' + mode)) || []; }
+  catch (e) { return []; }
+}
+const colOrder = { open: loadColOrder('open'), closed: loadColOrder('closed') };
+function orderFor(mode) {
+  const def = COLS[mode].map(c => c.key);
+  const saved = (colOrder[mode] || []).filter(k => def.includes(k));
+  def.forEach(k => { if (!saved.includes(k)) saved.push(k); });
+  return saved;
+}
+// session-only sort per table: {key, dir} — dir 1 = low→high, -1 = high→low
+const sortState = { open: null, closed: null };
+
+function applySort(mode, rows) {
+  const s = sortState[mode];
+  if (!s) return rows;
+  const col = COLS[mode].find(c => c.key === s.key);
+  if (!col) return rows;
+  return rows.slice().sort((a, b) => {
+    const va = col.val(a), vb = col.val(b);
+    let r;
+    if (va == null && vb == null) r = 0;
+    else if (va == null) r = -1;
+    else if (vb == null) r = 1;
+    else if (typeof va === 'number' && typeof vb === 'number') r = va - vb;
+    else r = String(va).localeCompare(String(vb));
+    return r * s.dir;
+  });
+}
+
 function renderPaperTable() {
   const p = paperCache || {};
   const match = r => (kindF === 'all' || kKind(r.cfg_id) === kindF)
@@ -1473,40 +1555,21 @@ function renderPaperTable() {
   const sel = pair => pair === curPair ? 'sel' : '';
   const head = document.getElementById('tbHead');
   const body = document.getElementById('paperRows');
-  const now = Date.now();
-  if (tbMode === 'open') {
-    const rows = (p.open || []).filter(match);
-    head.innerHTML = '<tr><th>coin</th><th>pair</th><th>kind</th><th>chain</th>' +
-      '<th>qty</th><th>entry</th><th>now</th><th>unreal $</th><th>unreal %</th><th>age</th></tr>';
-    body.innerHTML = rows.length ? rows.map(o => {
-      const ageH = Math.floor((now - new Date(o.entry_bar).getTime()) / 36e5);
-      return `<tr data-pair="${o.pair}" class="${sel(o.pair)}">` +
-        `<td class="kind" title="${o.cfg_id}">${coinCell(o.pair, kChain(o.cfg_id))}</td>` +
-        `<td class="pair" title="${o.pair}">${shortPair(o.pair)}</td>` +
-        `<td class="ts">${kKind(o.cfg_id)}</td><td class="ts">${kChain(o.cfg_id)}</td>` +
-        `<td class="ts">${Number(o.qty).toFixed(6)}</td>` +
-        `<td>${num(o.entry_px)}</td>` +
-        `<td>${o.now_px != null ? num(o.now_px) : '–'}</td>` +
-        `<td class="${(o.unreal ?? 0) < 0 ? 'neg' : 'pos'}">${o.unreal != null ? num(o.unreal) : '–'}</td>` +
-        `<td class="${(o.unreal_pct ?? 0) < 0 ? 'neg' : 'pos'}">${o.unreal_pct != null ? num(o.unreal_pct) + '%' : '–'}</td>` +
-        `<td class="ts">${ageH}h</td></tr>`;
-    }).join('') : '<tr><td colspan="10" class="ts">no open positions match</td></tr>';
-  } else {
-    const rows = (p.recent_trades || []).filter(match);
-    head.innerHTML = '<tr><th>coin</th><th>pair</th><th>kind</th><th>chain</th>' +
-      '<th>opened</th><th>closed</th><th>net</th><th>reason</th><th>equity</th></tr>';
-    body.innerHTML = rows.length ? rows.map(t =>
-      `<tr data-pair="${t.pair}" class="${sel(t.pair)}">` +
-      `<td class="kind" title="${t.cfg_id}">${coinCell(t.pair, kChain(t.cfg_id))}</td>` +
-      `<td class="pair" title="${t.pair}">${shortPair(t.pair)}</td>` +
-      `<td class="ts">${kKind(t.cfg_id)}</td><td class="ts">${kChain(t.cfg_id)}</td>` +
-      `<td class="ts">${(t.opened || '').slice(5, 16)}</td>` +
-      `<td class="ts">${(t.closed || '').slice(5, 16)}</td>` +
-      `<td class="${t.net < 0 ? 'neg' : 'pos'}">${num(t.net)}</td>` +
-      `<td>${say(t.reason || '–')}</td>` +
-      `<td>${num(t.equity_after)}</td></tr>`).join('')
-      : '<tr><td colspan="9" class="ts">no closed trades match</td></tr>';
-  }
+  const mode = tbMode;
+  let rows = ((mode === 'open' ? p.open : p.recent_trades) || []).filter(match);
+  rows = applySort(mode, rows);
+  const cols = orderFor(mode).map(k => COLS[mode].find(c => c.key === k)).filter(Boolean);
+  const s = sortState[mode];
+  head.innerHTML = '<tr>' + cols.map(c => {
+    const ind = s && s.key === c.key
+      ? ` <span class="dim">${s.dir === 1 ? '▲' : '▼'}</span>` : '';
+    return `<th data-col="${c.key}" draggable="true" style="cursor:pointer" ` +
+      `title="drag to reorder · click to sort by ${c.label}">${c.label}${ind}</th>`;
+  }).join('') + '</tr>';
+  body.innerHTML = rows.length
+    ? rows.map(r => `<tr data-pair="${r.pair}" class="${sel(r.pair)}">` +
+        cols.map(c => c.cell(r)).join('') + '</tr>').join('')
+    : `<tr><td colspan="${cols.length}" class="ts">no ${mode} positions match</td></tr>`;
   document.getElementById('tbOpen').textContent = `open (${(p.open || []).length})`;
   document.getElementById('tbClosed').textContent = `closed (${(p.recent_trades || []).length})`;
 }
@@ -1522,6 +1585,47 @@ document.getElementById('tbBar').addEventListener('click', e => {
   else { chainF = c.dataset.chain; pick('chain'); }
   renderPaperTable();
 });
+
+// ---- header: click = sort toggle (high↔low), drag = reorder (persisted)
+let dragCol = null, dragJustHappened = false;
+const tbHeadEl = document.getElementById('tbHead');
+tbHeadEl.addEventListener('click', e => {
+  const th = e.target.closest('th[data-col]');
+  if (!th || dragJustHappened) return;
+  const mode = tbMode, key = th.dataset.col;
+  const col = COLS[mode].find(c => c.key === key);
+  const cur = sortState[mode];
+  sortState[mode] = cur && cur.key === key
+    ? { key, dir: -cur.dir }                       // toggle
+    : { key, dir: col && col.num ? -1 : 1 };        // numbers start high→low
+  renderPaperTable();
+});
+tbHeadEl.addEventListener('dragstart', e => {
+  const th = e.target.closest('th[data-col]');
+  if (!th) { e.preventDefault(); return; }
+  dragCol = th.dataset.col;
+  e.dataTransfer.effectAllowed = 'move';
+});
+tbHeadEl.addEventListener('dragover', e => { if (dragCol) e.preventDefault(); });
+tbHeadEl.addEventListener('drop', e => {
+  if (!dragCol) return;
+  e.preventDefault();
+  const th = e.target.closest('th[data-col]');
+  if (!th || th.dataset.col === dragCol) { dragCol = null; return; }
+  const order = orderFor(tbMode);
+  const from = order.indexOf(dragCol), to = order.indexOf(th.dataset.col);
+  if (from >= 0 && to >= 0) {
+    order.splice(to, 0, order.splice(from, 1)[0]);
+    colOrder[tbMode] = order;
+    try { localStorage.setItem('athena_cols_' + tbMode, JSON.stringify(order)); }
+    catch (err) { /* private mode — order stays for the session */ }
+    dragJustHappened = true;
+    setTimeout(() => { dragJustHappened = false; }, 200);
+    renderPaperTable();
+  }
+  dragCol = null;
+});
+tbHeadEl.addEventListener('dragend', () => { dragCol = null; });
 // a row IS the chart's pair selector — and a manual pick PERSISTS
 // (owner: "if something is manually selected it should stay as that")
 document.getElementById('paperRows').addEventListener('click', e => {
