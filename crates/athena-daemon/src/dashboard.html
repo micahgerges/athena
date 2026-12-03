@@ -505,6 +505,14 @@
      was the "double line" (pixel-verified: border+line merged into
      a4-device-px block on top/left/right) */
   #chartBox { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 2px; position: relative; overflow: hidden; }
+  /* overlaid coin title, top-left inside the chart box (all engines) */
+  #chartTitle { position: absolute; top: 8px; left: 10px; z-index: 5;
+    pointer-events: none; background: var(--bg);
+    border: 1px solid var(--line); border-radius: 6px;
+    padding: 2px 9px; font-family: var(--font-serif); font-size: 13px;
+    color: var(--txt); max-width: 60%; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; }
+  #chartTitle:empty { display: none; }
   #chart { width: 100%; height: 400px; }
   #chartNote { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--dim); font-size: 13px; pointer-events: none; }
   /* position card floating over the TradingView iframe (TV's free embed
@@ -681,6 +689,7 @@ try {
     <span class="chip click" data-ind="BOLL">BOLL</span>
   </div>
   <div id="chartBox">
+    <div id="chartTitle"></div>
     <div id="chart"></div>
     <div id="tvBox" style="display:none; width:100%; height:400px;"></div>
     <div id="toolsBox" style="display:none; width:100%; height:400px; background:#141413;"></div>
@@ -1285,6 +1294,8 @@ async function applyMode() {
 
 function selectPair(p) {
   curPair = p;
+  const ct = document.getElementById('chartTitle');
+  if (ct) ct.textContent = labelFor(p);   // coin title, top-left of the box
   document.querySelectorAll('#paperRows tr[data-pair]').forEach(tr =>
     tr.classList.toggle('sel', tr.dataset.pair === p));
   renderMarkers();   // markers belong to THIS coin only (re-filter now,

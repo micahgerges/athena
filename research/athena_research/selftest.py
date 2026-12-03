@@ -3,6 +3,8 @@
 Moved out of __main__.py in the backend reorg; same checks,
 same153-check gate. Run via: python -m athena_research selftest
 """
+import datetime as dt
+
 import numpy as np
 import pandas as pd
 
