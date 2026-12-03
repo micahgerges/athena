@@ -3,6 +3,11 @@
 # lives in Parquet (M1); this db is the live-serving copy (memecoins add
 # GeckoTerminal hourly candles under their mint).
 interval_minutes: 60
+# Ingest MORE than we trade (DESIGN §14.3): hourly is the trade
+# timeframe for first validation;15m/5m accumulate now so the
+# registered timeframe trial ("the harness decides dynamically")
+# has data when it runs. Majors only — memes are Gecko hourly.
+intervals: [60, 15, 5]
 pairs: ["BTC/USD", "ETH/USD"]
 # TradingView widget symbols (chart engine toggle) — majors only:
 # on-chain mints have no exchange listing, so memes always render on the

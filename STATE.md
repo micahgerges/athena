@@ -30,21 +30,21 @@ only** (M4). Memes are mathematically untradeable at $50 (M5 scale).
 | notify | on events | quiet hours + cooldowns; `data/notify.live` gates LIVE | `notify.rs` |
 | chat | on demand | mimo over the journal (read-only) | `chat.rs` |
 
-**Timeframe — phase1 = HOURLY, dynamic selection is the design.**
-Per DESIGN §14.3:1h is the primary timeframe for FIRST VALIDATION
-(today's state); the harness will extend to5m later and *the harness
-decides dynamically* (owner's words). That selector is NOT built yet
-— verified: no tf-selection code exists anywhere. Current reality:
-paper.rs evaluates/fills on hourly closes (interval=60 hardcoded),
-memes fill on GeckoTerminal hourly, shadow/outcome grade on60,
-horizons count hourly bars, chart feed (config/chart.yaml) =60. The
-storage layer is already multi-timeframe (`bars` keyed by
-(pair, interval, time)) so extending is a fetch + producer + selector
-problem, not a schema problem. The dashboard warns whenever the chart
-feed's interval ≠ the paper engine's actual trade interval, so the
-chart can never silently show a different timeframe than trades
-happen on. The title chip shows the active timeframe
-(`BTC/USD ·1h`).
+**Timeframe — phase1 = HOURLY, multi-tf plumbing BUILT, selector =
+registered trial.** Per DESIGN §14.3:1h is the primary timeframe for
+FIRST VALIDATION; the harness extends to5m later and *decides
+dynamically*. Built (2026-12-03): `config/chart.yaml → intervals:
+[60,15,5]` — majors ingest hourly+15m+5m every5min while hourly stays
+the trade timeframe; `paper.yaml → tf_minutes` (default60) drives the
+majors' evaluation with `horizon_bars()` converting "48h" into bars so
+horizons stay in HOURS at any tf (at60 it's identity — phase1
+behavior unchanged); the meme/event lane stays Gecko HOURLY by design
+(per-position marks use the right tf); status exposes
+`trade_interval_minutes` and the chart warns whenever its feed ≠ the
+trade interval. NOT built: the selector itself — picking the tf is a
+registered walk-forward trial (offline evidence first, like every
+other change), not a live auto-switcher. Storage was already
+multi-tf (`bars` keyed by (pair, interval, time)).
 
 **NOT running (offline/manual/parked):** bench & sweep (run by hand),
 regime A/B (parked, mixed results), RWA scan (`rwa --scan`, manual),

@@ -200,6 +200,13 @@ pub struct PaperFile {
     /// never open anything, never touch the gate. Failures = hold.
     #[serde(default)]
     pub llm_review: bool,
+    /// Trade timeframe in minutes for the MAJORS (memes are Gecko
+    /// hourly by design — event lane always runs60). Phase1 =60 =
+    /// first validation (DESIGN §14.3); a registered trial picks the
+    /// dynamic timeframe later. Horizon converts to bars via
+    /// horizon_bars() so "48h" stays48 HOURS at any tf.
+    #[serde(default = "d_tf")]
+    pub tf_minutes: u32,
     #[serde(default)]
     pub configs: Vec<PaperCfg>,
     /// Memecoin lane (scout takes → gate → Gecko hourly bars).
@@ -216,6 +223,16 @@ fn d_fee() -> f64 {
 fn d_slip() -> f64 {
     5.0
 }
+fn d_tf() -> u32 {
+    60
+}
+
+/// Horizon (hours, per config) → bars at the active timeframe.
+/// At tf=60 this is identity — phase1 behavior is byte-identical.
+fn horizon_bars(horizon_hours: usize, tf_minutes: u32) -> usize {
+    let tf = tf_minutes.max(1) as u64;
+    ((horizon_hours as u64 * 60 / tf).max(1)) as usize
+}
 
 impl PaperFile {
     pub fn load(config_dir: &Path) -> Self {
@@ -228,6 +245,7 @@ impl PaperFile {
                 fee_bps: d_fee(),
                 slippage_bps: d_slip(),
                 llm_review: false,
+                tf_minutes: d_tf(),
                 configs: vec![],
                 meme: MemeCfg::default(),
             })
@@ -801,15 +819,15 @@ fn fmt_ms(ms: i64) -> String {
 }
 
 /// Latest hourly close for a pair from bars.db (mark-to-market source).
-fn latest_close(bars_db: &Path, pair: &str) -> Option<f64> {
+fn latest_close(bars_db: &Path, pair: &str, tf_minutes: u32) -> Option<f64> {
     let conn = Connection::open_with_flags(
         bars_db,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
     .ok()?;
     conn.query_row(
-        "SELECT close FROM bars WHERE pair=?1 AND interval=60 ORDER BY time DESC LIMIT 1",
-        params![pair],
+        "SELECT close FROM bars WHERE pair=?1 AND interval=?2 ORDER BY time DESC LIMIT 1",
+        params![pair, tf_minutes as i64],
         |r| r.get(0),
     )
     .ok()
@@ -1063,17 +1081,17 @@ pub struct TickOutcome {
     pub alerts: Vec<String>,
 }
 
-fn load_closes(bars_db: &Path, pair: &str) -> Result<Vec<(i64, f64)>, String> {
+fn load_closes(bars_db: &Path, pair: &str, tf_minutes: u32) -> Result<Vec<(i64, f64)>, String> {
     let conn = Connection::open_with_flags(
         bars_db,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )
     .map_err(|e| e.to_string())?;
     let mut stmt = conn
-        .prepare("SELECT time, close FROM bars WHERE pair=?1 AND interval=60 ORDER BY time ASC")
+        .prepare("SELECT time, close FROM bars WHERE pair=?1 AND interval=?2 ORDER BY time ASC")
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(params![pair], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?)))
+        .query_map(params![pair, tf_minutes as i64], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?)))
         .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     for row in rows.flatten() {
@@ -1082,7 +1100,7 @@ fn load_closes(bars_db: &Path, pair: &str) -> Result<Vec<(i64, f64)>, String> {
         out.push((row.0 * 1000, row.1));
     }
     if out.is_empty() {
-        return Err(format!("no hourly bars for {pair} in bars.db"));
+        return Err(format!("no {tf_minutes}m bars for {pair} in bars.db"));
     }
     Ok(out)
 }
@@ -1115,7 +1133,11 @@ pub fn tick(
     let cost_rt = (cfg_file.fee_bps + cfg_file.slippage_bps) * 2.0 / 10_000.0;
 
     for cfg in &cfg_file.configs {
-        let bars = match load_closes(&data_dir.join("bars.db"), &cfg.pair) {
+        // event lane (memes) trades Gecko HOURLY bars by design; majors
+        // follow the configured trade tf (phase1 =60, trial picks later)
+        let tf = if cfg.entry_mode == "event" { 60 } else { cfg_file.tf_minutes };
+        let hb = horizon_bars(cfg.horizon, tf);
+        let bars = match load_closes(&data_dir.join("bars.db"), &cfg.pair, tf) {
             Ok(b) => b,
             Err(e) => {
                 events.push(format!("{}: SKIP ({e})", tag(cfg)));
@@ -1138,7 +1160,7 @@ pub fn tick(
         // ---- exits: dynamic policy (stop → tp → trail → flip → backstop),
         //      then LLM review (may only exit). Costs charged ONCE below.
         if let Some(pos) = store.position(&cfg.id) {
-            let raw = raw_signal(&closes, i, cfg.horizon, &cfg.producer);
+            let raw = raw_signal(&closes, i, hb, &cfg.producer);
             let mut exit = check_exit(&bars, i, &pos, cfg, newest_ms, raw);
             if exit.is_none() && cfg_file.llm_review {
                 let age_h = (newest_ms - pos.entry_bar_ms) / 3_600_000;
@@ -1191,7 +1213,7 @@ pub fn tick(
             }
             1.0 // the take IS the signal; the gate below is the judge
         } else {
-            entry_signal(&closes, i, cfg.horizon, cfg.k, &cfg.producer, &cfg.gate)
+            entry_signal(&closes, i, hb, cfg.k, &cfg.producer, &cfg.gate)
         };
         if sig <= 0.0 {
             continue;
@@ -1294,13 +1316,24 @@ pub fn status_payload(data_dir: &Path, cfg_file: &PaperFile) -> serde_json::Valu
                 .filter(|c| !c.label.is_empty())
                 .map(|c| (c.pair.as_str(), c.label.as_str()))
                 .collect();
+            // per-position timeframe: memes = Gecko hourly (event lane),
+            // majors = the configured trade tf (phase1 =60)
+            let tf_of = |cfg_id: &str| -> u32 {
+                cfg_file
+                    .configs
+                    .iter()
+                    .find(|c| c.id == cfg_id)
+                    .map(|c| if c.entry_mode == "event" { 60 } else { cfg_file.tf_minutes })
+                    .unwrap_or(60)
+            };
             for o in s.open_positions() {
                 let pair = o["pair"].as_str().unwrap_or("");
                 let qty = o["qty"].as_f64().unwrap_or(0.0);
                 let entry = o["entry_px"].as_f64().unwrap_or(0.0);
                 let mut row = o.clone();
                 row["label"] = json!(labels.get(pair).copied().unwrap_or(""));
-                if let Some(cur) = latest_close(&data_dir.join("bars.db"), pair) {
+                let tf = o["cfg_id"].as_str().map(tf_of).unwrap_or(60);
+                if let Some(cur) = latest_close(&data_dir.join("bars.db"), pair, tf) {
                     let u = (cur - entry) * qty;
                     unrealized += u;
                     row["now_px"] = json!(cur);
@@ -1346,6 +1379,7 @@ pub fn status_payload(data_dir: &Path, cfg_file: &PaperFile) -> serde_json::Valu
                 "day_change": round2(day_change),
                 // newest bar across ALL configs (per-cfg cursors — the old
                 // single global cursor is legacy and no longer advances)
+                "trade_interval_minutes": cfg_file.tf_minutes,
                 "last_bar": cfg_file
                     .configs
                     .iter()

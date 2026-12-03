@@ -1446,9 +1446,10 @@ async function loadBars() {
     const rows = await res.json();
     if (!rows.length) { note.textContent = 'no bars yet — fetching…'; return; }
     note.textContent = '';
-    if (chartInterval !== 60) {
-      note.textContent = `⚠ chart feed is ${timeframeLabel(chartInterval)} but the paper engine ` +
-        `trades HOURLY (interval=60) — chart.yaml must match the trade interval`;
+    const tradeIv = (statusCache && statusCache.trade_interval_minutes) || 60;
+    if (chartInterval !== tradeIv) {
+      note.textContent = `⚠ chart feeds ${timeframeLabel(chartInterval)} but trades run at ` +
+        `${timeframeLabel(tradeIv)} — config/chart.yaml must match the trade interval`;
     }
     // adaptive precision: a sub-penny mint must not render as "0.00"
     const last = rows[rows.length - 1].close;

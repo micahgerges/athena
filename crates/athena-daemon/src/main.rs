@@ -1119,19 +1119,25 @@ fn main() -> Result<()> {
                     let a = app.clone();
                     tokio::spawn(async move {
                         let cfg = bars::ChartCfg::load(&a.config_dir);
+                        let intervals = if cfg.intervals.is_empty() {
+                            vec![cfg.interval_minutes]
+                        } else {
+                            cfg.intervals.clone()
+                        };
                         loop {
                             for pair in cfg.pairs.clone() {
-                                let a2 = a.clone();
-                                let iv = cfg.interval_minutes;
-                                let p = pair.clone();
-                                let res = tokio::task::spawn_blocking(move || {
-                                    bars::fetch_and_store(&a2.data_dir, &p, iv)
-                                })
-                                .await;
-                                match res {
-                                    Ok(Ok(n)) => println!("[bars] {pair}@{iv}min → {n} rows"),
-                                    Ok(Err(e)) => eprintln!("[bars] {pair}: {e}"),
-                                    Err(e) => eprintln!("[bars] join: {e}"),
+                                for &iv in &intervals {
+                                    let a2 = a.clone();
+                                    let p = pair.clone();
+                                    let res = tokio::task::spawn_blocking(move || {
+                                        bars::fetch_and_store(&a2.data_dir, &p, iv)
+                                    })
+                                    .await;
+                                    match res {
+                                        Ok(Ok(n)) => println!("[bars] {pair}@{iv}min → {n} rows"),
+                                        Ok(Err(e)) => eprintln!("[bars] {pair}@{iv}: {e}"),
+                                        Err(e) => eprintln!("[bars] join: {e}"),
+                                    }
                                 }
                             }
                             tokio::time::sleep(Duration::from_secs(300)).await;

@@ -29,6 +29,11 @@ pub struct Bar {
 pub struct ChartCfg {
     #[serde(default = "d_interval")]
     pub interval_minutes: u32,
+    /// Intervals (minutes) to INGEST for majors — phase1 trades on
+    /// `interval_minutes` (hourly, DESIGN §14.3 first validation) while
+    ///15m/5m accumulate so the registered timeframe trial has data.
+    #[serde(default = "d_intervals")]
+    pub intervals: Vec<u32>,
     #[serde(default = "d_pairs")]
     pub pairs: Vec<String>,
     /// pair → TradingView symbol for the embedded widget (majors only —
@@ -41,6 +46,9 @@ pub struct ChartCfg {
 fn d_interval() -> u32 {
     60
 }
+fn d_intervals() -> Vec<u32> {
+    vec![60, 15, 5]
+}
 fn d_pairs() -> Vec<String> {
     vec!["BTC/USD".into(), "ETH/USD".into()]
 }
@@ -49,6 +57,7 @@ impl Default for ChartCfg {
     fn default() -> Self {
         Self {
             interval_minutes: d_interval(),
+            intervals: d_intervals(),
             pairs: d_pairs(),
             tv_symbols: std::collections::HashMap::new(),
         }
