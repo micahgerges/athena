@@ -707,7 +707,6 @@ try {
   </section>
 
   <section class="view" id="view-trading" data-title="Trading">
-  <div id="jobSlot-trade" class="job-slot">–</div>
   <div class="limits" id="toolsBar" style="display:none;margin-bottom:8px">
     <span class="chip" style="border:none;background:transparent;color:var(--dim)">draw:</span>
     <span class="chip click" data-tool="ray">trend</span>
@@ -734,7 +733,6 @@ try {
 
   <h2>Paper trading</h2>
   <div class="grid" id="paperCards"><div class="card"><div class="v">–</div></div></div>
-  <div class="grid" id="paperStats" style="margin-top:8px"><div class="card"><div class="v">–</div></div></div>
   <div class="controls" style="margin-top:8px" id="tbBar">
     <span class="chip click active" data-tb="open" id="tbOpen">open</span>
     <span class="chip click" data-tb="closed" id="tbClosed">closed</span>
@@ -749,6 +747,7 @@ try {
     <thead id="tbHead"></thead>
     <tbody id="paperRows"><tr><td colspan="10" class="ts">loading…</td></tr></tbody>
   </table>
+  <div id="jobSlot-trade" class="job-slot">–</div>
   </section>
 
   <section class="view" id="view-hunter" data-title="Scout">
@@ -1956,12 +1955,15 @@ async function loadPaper() {
       .map(c => `<span class="chip click${c === chainF ? ' active' : ''}" data-chain="${c}">${c}</span>`)
       .join('');
     renderPaperTable();
-    // trade report: whole-history aggregates from /api/paper (trade_stats)
+    // trade report: whole-history aggregates from /api/paper
+    // (trade_stats) — APPENDED into the same grid as the top cards so
+    // the rows flow continuously (owner: "fix the weird gap … make the
+    // ones you moved start right after the ones that were there")
     const st = p.trade_stats || {}, nTr = st.n || 0;
     const pf = Number(st.profit_factor || 0), exp = Number(st.expectancy || 0);
     const exitMix = Object.entries(st.exits || {})
       .map(([k, v]) => `${say(k)} ${v}`).join(' · ') || '–';
-    document.getElementById('paperStats').innerHTML = nTr ? `
+    document.getElementById('paperCards').insertAdjacentHTML('beforeend', nTr ? `
       <div class="card"><div class="k">win rate</div>
         <div class="v ${st.win_rate >= 50 ? 'pos' : 'neg'}">${Number(st.win_rate).toFixed(0)}%</div>
         <div class="s">${st.wins}W / ${st.losses}L · ${nTr} trades</div></div>
@@ -1983,7 +1985,7 @@ async function loadPaper() {
       <div class="card"><div class="k">best / worst</div>
         <div class="v" style="font-size:15px"><span class="pos">${num(st.best)}</span> / <span class="neg">${num(st.worst)}</span></div>
         <div class="s">single-trade extremes</div></div>`
-      : '<div class="card"><div class="k">trade report</div><div class="v">–</div><div class="s">no closed trades yet</div></div>';
+      : '<div class="card"><div class="k">trade report</div><div class="v">–</div><div class="s">no closed trades yet</div></div>');
   } catch (e) { console.error('paper', e); }
 }
 
