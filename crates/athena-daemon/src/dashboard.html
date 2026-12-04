@@ -1069,6 +1069,32 @@ const shortPair = p => (p && p.length > 14) ? p.slice(0, 10) + '…' + p.slice(-
 const fmtNY = iso => iso ? new Date(iso).toLocaleString('en-US',
   { timeZone: 'America/New_York', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', hour12: false }).replace(',', '') : '–';
+// chart axis + crosshair clock → NEW YORK regardless of the browser's
+// timezone (owner: "the self hosted charts clock … has to be synced to
+// our time"). LWC passes unix seconds (or a BusinessDay) + a TickMarkType
+// (Year=0, Month=1, DayOfMonth=2, Time=3, TimeWithSeconds=4).
+function fmtChartTime(t, tickType) {
+  const d = typeof t === 'number' ? new Date(t * 1000)
+    : new Date(t.year, t.month - 1, t.day);
+  const ny = { timeZone: 'America/New_York' };
+  if (tickType === undefined) // crosshair/hover: full date + time
+    return d.toLocaleString('en-US', { ...ny, month: '2-digit',
+      day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+      .replace(',', '');
+  if (tickType === 0) return d.toLocaleDateString('en-US', { ...ny, year: 'numeric' });
+  if (tickType === 1) return d.toLocaleDateString('en-US', { ...ny, month: 'short', year: '2-digit' });
+  if (tickType === 2) return d.toLocaleDateString('en-US', { ...ny, month: 'short', day: 'numeric' });
+  return d.toLocaleTimeString('en-US', { ...ny, hour: '2-digit',
+    minute: '2-digit', hour12: false });
+}
+// klinecharts (tools mode) wants a fixed minute offset — compute NY's
+// DST-aware one (EST−300 / EDT−240) fresh at every chart init
+function nyTzOffset() {
+  const now = Date.now();
+  const ny = new Date(new Date(now).toLocaleString('en-US', { timeZone: 'America/New_York' }));
+  const utc = new Date(new Date(now).toLocaleString('en-US', { timeZone: 'UTC' }));
+  return Math.round((ny - utc) / 60000);
+}
 
 // insider jargon → plain English (STATE.md glossary is the full version)
 const JARGON = {
@@ -1102,7 +1128,13 @@ function initChart() {
     // the padding2px gap keeps these lines off the widget border
     grid: { vertLines: { color: '#30302e' }, horzLines: { color: '#30302e' } },
     rightPriceScale: { borderColor: '#30302e' },
-    timeScale: { borderColor: '#30302e', timeVisible: true, secondsVisible: false },
+    timeScale: { borderColor: '#30302e', timeVisible: true, secondsVisible: false,
+      // axis tick labels → New York, never the browser clock
+      tickMarkFormatter: (t, tickType) => fmtChartTime(t, tickType) },
+    localization: {
+      // crosshair / hover time label → New York too
+      timeFormatter: t => fmtChartTime(t),
+    },
     crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
     autoSize: true,
   });
@@ -1191,7 +1223,7 @@ function ensureKline() {
 async function bootTools(pair) {
   if (!kc) {
     try {
-      kc = klinecharts.init('toolsBox');
+      kc = klinecharts.init('toolsBox', { timezone: nyTzOffset() });
       try {
         kc.setStyles({
           grid: { horizontal: { color: '#30302e' }, vertical: { color: '#30302e' } },
