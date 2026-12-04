@@ -9,6 +9,10 @@ interval_minutes: 60
 # has data when it runs. Majors only — memes are Gecko hourly.
 intervals: [60, 15, 5]
 pairs: ["BTC/USD", "ETH/USD"]
+# Stocks & ETFs (owner2026-12-04: "start paper trading stocks and ETFs")
+# — paper-simulated on the KEYLESS Yahoo feed (no Alpaca account needed;
+# the account later swaps in the real venue). Same multi-tf ingest.
+stock_pairs: ["SPY", "AAPL", "NVDA"]
 # TradingView widget symbols (chart engine toggle) — majors only:
 # on-chain mints have no exchange listing, so memes always render on the
 # self-hosted chart.

@@ -1183,6 +1183,22 @@ fn main() -> Result<()> {
                                     }
                                 }
                             }
+                            // stocks/ETFs — same cadence, Yahoo feed
+                            for sym in cfg.stock_pairs.clone() {
+                                for &iv in &intervals {
+                                    let a2 = a.clone();
+                                    let s = sym.clone();
+                                    let res = tokio::task::spawn_blocking(move || {
+                                        bars::fetch_and_store_stock(&a2.data_dir, &s, iv)
+                                    })
+                                    .await;
+                                    match res {
+                                        Ok(Ok(n)) => println!("[bars] {sym}@{iv}min → {n} rows (yahoo)"),
+                                        Ok(Err(e)) => eprintln!("[bars] {sym}@{iv}: {e}"),
+                                        Err(e) => eprintln!("[bars] join: {e}"),
+                                    }
+                                }
+                            }
                             tokio::time::sleep(Duration::from_secs(300)).await;
                         }
                     });

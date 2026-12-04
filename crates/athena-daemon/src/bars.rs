@@ -36,6 +36,11 @@ pub struct ChartCfg {
     pub intervals: Vec<u32>,
     #[serde(default = "d_pairs")]
     pub pairs: Vec<String>,
+    /// Stock/ETF symbols paper-traded on the keyless Yahoo feed — the
+    /// Alpaca account swaps in the real venue later (no account needed
+    /// to paper-trade stocks now).
+    #[serde(default)]
+    pub stock_pairs: Vec<String>,
     /// pair → TradingView symbol for the embedded widget (majors only —
     /// on-chain mints don't exist on exchange feeds; empty = self-hosted
     /// chart is the only engine for that pair).
@@ -59,6 +64,7 @@ impl Default for ChartCfg {
             interval_minutes: d_interval(),
             intervals: d_intervals(),
             pairs: d_pairs(),
+            stock_pairs: Vec::new(),
             tv_symbols: std::collections::HashMap::new(),
         }
     }
@@ -269,6 +275,118 @@ pub fn fetch_and_store(data_dir: &Path, pair: &str, interval_min: u32) -> Result
     let store = BarStore::open(&data_dir.join("bars.db"))?;
     store.upsert(pair, interval_min, &bars)?;
     Ok(n)
+}
+
+// ---------------------------------------------- Yahoo (stocks & ETFs)
+
+/// Keyless stock/ETF feed — the paper lane runs on this until the Alpaca
+/// account exists (owner: "start paper trading stocks and ETFs").
+/// Yahoo caps intraday history on their side: ≤15m intervals get60d,
+/// hourly+ gets1y.
+pub fn fetch_yahoo(sym: &str, interval_min: u32) -> Result<Vec<Bar>, String> {
+    let iv = match interval_min {
+        m if m < 60 => format!("{m}m"),
+        60 => "60m".to_string(),
+        m if m < 1440 => format!("{}h", m / 60),
+        d => format!("{d}d"),
+    };
+    let range = if interval_min <= 15 { "60d" } else { "1y" };
+    let url = format!(
+        "https://query1.finance.yahoo.com/v8/finance/chart/{sym}?interval={iv}&range={range}"
+    );
+    let body = ureq::get(&url)
+        .timeout(Duration::from_secs(15))
+        .set("User-Agent", "Mozilla/5.0 (athena/0.2)")
+        .call()
+        .map_err(|e| format!("http: {e}"))?
+        .into_string()
+        .map_err(|e| format!("body: {e}"))?;
+    parse_yahoo_chart(&body)
+}
+
+/// Yahoo chart payload → bars. Closed-market slots carry nulls — those
+/// rows are skipped (the engine treats gaps as no-new-bar, which is
+/// exactly right for market-hours data).
+pub fn parse_yahoo_chart(body: &str) -> Result<Vec<Bar>, String> {
+    let v: serde_json::Value = serde_json::from_str(body).map_err(|e| format!("json: {e}"))?;
+    if let Some(desc) = v
+        .pointer("/chart/error")
+        .and_then(|e| e.get("description"))
+        .and_then(|d| d.as_str())
+    {
+        return Err(format!("yahoo: {desc}"));
+    }
+    let result = v.pointer("/chart/result/0").ok_or("yahoo: no result")?;
+    let ts = result
+        .get("timestamp")
+        .and_then(|t| t.as_array())
+        .ok_or("yahoo: no timestamps")?;
+    let quote = result
+        .pointer("/indicators/quote/0")
+        .ok_or("yahoo: no quote")?;
+    let col = |k: &str| -> Vec<serde_json::Value> {
+        quote.get(k).and_then(|a| a.as_array()).cloned().unwrap_or_default()
+    };
+    let (opens, highs, lows, closes, vols) =
+        (col("open"), col("high"), col("low"), col("close"), col("volume"));
+    let mut bars = Vec::with_capacity(ts.len());
+    for (i, t) in ts.iter().enumerate() {
+        let (Some(time), Some(close)) = (t.as_i64(), closes.get(i).and_then(|x| x.as_f64()))
+        else {
+            continue; // market closed → null close
+        };
+        let (Some(open), Some(high), Some(low)) = (
+            opens.get(i).and_then(|x| x.as_f64()),
+            highs.get(i).and_then(|x| x.as_f64()),
+            lows.get(i).and_then(|x| x.as_f64()),
+        ) else {
+            continue;
+        };
+        bars.push(Bar {
+            time,
+            open,
+            high,
+            low,
+            close,
+            volume: vols.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0),
+        });
+    }
+    if bars.is_empty() {
+        return Err("yahoo: no usable bars".into());
+    }
+    Ok(bars)
+}
+
+/// Same upsert path as Kraken — one bars.db, any feed.
+pub fn fetch_and_store_stock(data_dir: &Path, sym: &str, interval_min: u32) -> Result<usize, String> {
+    let bars = fetch_yahoo(sym, interval_min)?;
+    let n = bars.len();
+    let store = BarStore::open(&data_dir.join("bars.db"))?;
+    store.upsert(sym, interval_min, &bars)?;
+    Ok(n)
+}
+
+#[cfg(test)]
+mod yahoo_tests {
+    use super::*;
+
+    #[test]
+    fn parse_yahoo_skips_closed_market_nulls() {
+        let body = r#"{"chart":{"result":[{"timestamp":[1700000000,1700003600,1700007200],
+            "indicators":{"quote":[{"open":[100.0,null,101.0],"high":[101.0,null,102.0],
+            "low":[99.0,null,100.0],"close":[100.5,null,101.5],"volume":[10,null,12]}]}}],"error":null}}"#;
+        let bars = parse_yahoo_chart(body).unwrap();
+        assert_eq!(bars.len(), 2); // the null slot is skipped
+        assert_eq!(bars[0].close, 100.5);
+        assert_eq!(bars[1].time, 1700007200);
+    }
+
+    #[test]
+    fn parse_yahoo_surfaces_api_errors() {
+        let body = r#"{"chart":{"result":null,"error":{"code":"Not Found","description":"No data found, symbol may be delisted"}}}"#;
+        let err = parse_yahoo_chart(body).unwrap_err();
+        assert!(err.contains("delisted"), "err: {err}");
+    }
 }
 
 // ------------------------------------------------- GeckoTerminal (memecoins)

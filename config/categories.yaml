@@ -4,7 +4,10 @@ categories:
   enabled: true
   venues:
   - alpaca
-  instruments: []
+  instruments:
+  - SPY
+  - AAPL
+  - NVDA
   subcategories: []
 - id: crypto
   name: Crypto

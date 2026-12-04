@@ -662,7 +662,7 @@ try {
   </div>
   <div class="grid" id="cards">
     <div class="card"><div class="k">HWM equity</div><div class="v" id="hwm">–</div><div class="s">state.json until M3 reconcile</div></div>
-    <div class="card"><div class="k">Daily PnL</div><div class="v" id="pnl">–</div><div class="s" id="pnlSub">UTC day</div></div>
+    <div class="card"><div class="k">Daily PnL</div><div class="v" id="pnl">–</div><div class="s" id="pnlSub">NY day</div></div>
     <div class="card"><div class="k">Kill switch</div><div class="v" id="kill">–</div><div class="s" id="killSub">–</div></div>
     <div class="card"><div class="k">Readiness</div><div class="v" id="ready" style="font-size:17px">–</div><div class="s" id="readySub">DESIGN §7 gates</div></div>
     <div class="card"><div class="k">PBO (overfit risk)</div><div class="v" id="pbo" style="font-size:17px">–</div><div class="s">CSCV · lower is better</div></div>
@@ -741,6 +741,7 @@ try {
     <span class="chip click active" data-kind="all">all</span>
     <span class="chip click" data-kind="meme">meme</span>
     <span class="chip click" data-kind="major">major</span>
+    <span class="chip click" data-kind="stock">stocks</span>
     <span class="chip" style="border:none;background:transparent;color:var(--dim)">chain:</span>
     <span id="chainChips" style="display:contents"></span>
   </div>
@@ -816,7 +817,7 @@ try {
     <div class="card"><div class="k">processes</div><div class="v">–</div><div class="s">loading…</div></div>
   </div>
   <table>
-    <thead><tr><th>time (UTC)</th><th>kind</th><th>correlation</th><th>payload</th></tr></thead>
+    <thead><tr><th>time (NY)</th><th>kind</th><th>correlation</th><th>payload</th></tr></thead>
     <tbody id="feed"><tr><td colspan="4" class="ts">loading…</td></tr></tbody>
   </table>
   </section>
@@ -1063,6 +1064,11 @@ let kc = null, kcBars = [], kcInd = {}, kcSub = null;
 function labelFor(p) { return pairLabels[p] || p; }
 // raw mints never render full — title keeps the complete value
 const shortPair = p => (p && p.length > 14) ? p.slice(0, 10) + '…' + p.slice(-4) : p;
+// every absolute time the dashboard prints is NEW YORK time
+// (owner: "the time zone is wrong, it should be new york time")
+const fmtNY = iso => iso ? new Date(iso).toLocaleString('en-US',
+  { timeZone: 'America/New_York', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false }).replace(',', '') : '–';
 
 // insider jargon → plain English (STATE.md glossary is the full version)
 const JARGON = {
@@ -1379,7 +1385,7 @@ async function applyMode() {
       container_id: 'tvChart',
       symbol: sym,
       interval: String(chartInterval),
-      timezone: 'Etc/UTC',
+      timezone: 'America/New_York',
       theme: 'dark',
       style: '1',
       locale: 'en',
@@ -1438,7 +1444,7 @@ let tbMode = 'open', kindF = 'all', chainF = 'all';
 let cfgMeta = {};   // cfg_id → {kind, network} from /api/paper configs
 const kKind = id => (cfgMeta[id] && cfgMeta[id].kind)
   || (String(id).startsWith('meme') ? 'meme' : 'major');
-const kChain = id => kKind(id) === 'major' ? '—'
+const kChain = id => (kKind(id) === 'major' || kKind(id) === 'stock') ? '—'
   : ((cfgMeta[id] && cfgMeta[id].network) || 'solana');
 
 // fomo-style identity for the paper table: the coin's REAL name, linked
@@ -1461,6 +1467,8 @@ function explorerUrl(pair, chain) {
     const tv = (tvSymbols[pair] || pair.replace('/', '')).replace(':', '-');
     return `https://www.tradingview.com/symbols/${encodeURIComponent(tv)}/`;
   }
+  // stocks/ETFs (no chain): the quote page of the feed they trade on
+  if (chain === '—') return `https://finance.yahoo.com/quote/${encodeURIComponent(pair)}`;
   return null; // unknown chain + on-chain mint → no honest link
 }
 
@@ -1505,9 +1513,9 @@ const COLS = {
   ]),
   closed: ID_COLS.concat([
     { key: 'opened', label: 'opened', val: r => r.opened || '',
-      cell: r => `<td class="ts">${(r.opened || '').slice(5, 16)}</td>` },
+      cell: r => `<td class="ts">${r.opened ? fmtNY(r.opened) : '–'}</td>` },
     { key: 'closed', label: 'closed', val: r => r.closed || '',
-      cell: r => `<td class="ts">${(r.closed || '').slice(5, 16)}</td>` },
+      cell: r => `<td class="ts">${r.closed ? fmtNY(r.closed) : '–'}</td>` },
     { key: 'net', label: 'net', num: true, val: r => Number(r.net) || 0,
       cell: r => `<td class="${r.net < 0 ? 'neg' : 'pos'}">${num(r.net)}</td>` },
     { key: 'reason', label: 'reason', val: r => say(r.reason || ''),
@@ -1523,9 +1531,9 @@ const COLS = {
       cell: r => `<td class="${r._st === 'open' ? 'pos' : 'ts'}">${r._st || '–'}</td>` },
     ...ID_COLS,
     { key: 'opened', label: 'opened', val: r => r.opened || null,
-      cell: r => `<td class="ts">${r.opened ? r.opened.slice(5, 16) : '–'}</td>` },
+      cell: r => `<td class="ts">${r.opened ? fmtNY(r.opened) : '–'}</td>` },
     { key: 'closed', label: 'closed', val: r => r.closed || null,
-      cell: r => `<td class="ts">${r.closed ? r.closed.slice(5, 16) : '–'}</td>` },
+      cell: r => `<td class="ts">${r.closed ? fmtNY(r.closed) : '–'}</td>` },
     { key: 'qty', label: 'qty', num: true,
       val: r => r.qty != null ? Number(r.qty) : null,
       cell: r => `<td class="ts">${r.qty != null ? Number(r.qty).toFixed(6) : '–'}</td>` },
@@ -1897,7 +1905,7 @@ function renderStatus(s) {
   kill.textContent = s.kill ? 'TRIPPED' : 'armed';
   kill.className = 'v ' + (s.kill ? 'neg' : 'pos');
   document.getElementById('killSub').textContent = s.kill
-    ? `"${s.kill.reason}" @ ${s.kill.tripped_at.slice(0, 19)}Z` : 'no trip';
+    ? `"${s.kill.reason}" @ ${fmtNY(s.kill.tripped_at)}` : 'no trip';
 
   const pausedEl = null; // paused state shown by the status pill
   const v = s.verdicts || {};
@@ -1974,7 +1982,7 @@ function renderFeed(rows) {
   const body = document.getElementById('feed');
   if (!rows.length) { body.innerHTML = '<tr><td colspan="4" class="ts">no events yet</td></tr>'; return; }
   body.innerHTML = rows.map(r => {
-    const ts = r.ts.slice(0, 19).replace('T', ' ');
+    const ts = fmtNY(r.ts);
     const pay = typeof r.payload === 'string' ? r.payload : JSON.stringify(r.payload);
     return `<tr><td class="ts">${ts}</td><td class="kind">${say(r.kind)}</td>` +
            `<td class="ts">${r.correlation_id}</td><td class="payload">${pay.slice(0, 160)}</td></tr>`;
@@ -2108,7 +2116,7 @@ async function loadPaper() {
     document.title = (dc > 0.004 ? '+' : dc < -0.004 ? '-' : '')
       + '$' + Math.abs(dc).toFixed(2) + ' | Athena';
     document.getElementById('paperMeta').textContent = p.enabled
-      ? `live feed · simulated fills · last bar ${p.last_bar ? p.last_bar.slice(5, 16) : '—'}`
+      ? `live feed · simulated fills · last bar ${p.last_bar ? fmtNY(p.last_bar) : '—'}`
       : 'disabled in config/paper.yaml';
     const openN = (p.open || []).length;
     const marked = p.equity_marked ?? p.equity;
@@ -2116,7 +2124,7 @@ async function loadPaper() {
     document.getElementById('paperCards').innerHTML = `
       <div class="card"><div class="k">equity (marked)</div><div class="v ${marked < p.equity_start ? 'neg' : (marked > p.equity_start ? 'pos' : '')}">${num(marked)}</div><div class="s">realized ${num(p.equity)} · start ${num(p.equity_start)}</div></div>
       <div class="card"><div class="k">unrealized</div><div class="v ${unrl < 0 ? 'neg' : (unrl > 0 ? 'pos' : '')}">${num(unrl)}</div><div class="s">open positions, live mark</div></div>
-      <div class="card"><div class="k">daily pnl (realized)</div><div class="v ${p.daily_pnl < 0 ? 'neg' : (p.daily_pnl > 0 ? 'pos' : '')}">${num(p.daily_pnl)}</div><div class="s">UTC day</div></div>
+      <div class="card"><div class="k">daily pnl (realized)</div><div class="v ${p.daily_pnl < 0 ? 'neg' : (p.daily_pnl > 0 ? 'pos' : '')}">${num(p.daily_pnl)}</div><div class="s">NY day</div></div>
       <div class="card"><div class="k">hwm</div><div class="v">${num(p.hwm)}</div></div>
       <div class="card"><div class="k">open positions</div><div class="v">${openN}</div><div class="s">${(p.configs || []).length} configs · dynamic exits</div></div>
       <div class="card"><div class="k">open exposure</div>
@@ -2264,7 +2272,7 @@ function showStrategy(id) {
       `<span class="chip click${(s.status || 'idea') === st ? ' active' : ''}" data-st="${st}">${st}</span>`).join('')}</div>
     ${s.url ? `<a class="sd-url" href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url)}</a>` : ''}
     ${s.notes ? `<div class="sd-notes">${esc(s.notes)}</div>` : ''}
-    <div class="sd-meta">saved ${esc(String(s.created || '').slice(0, 19).replace('T', ' '))}</div>`;
+    <div class="sd-meta">saved ${esc(fmtNY(s.created))}</div>`;
   d.querySelector('#sdBack').addEventListener('click', () => {
     stratView = 'grid';
     renderStrategies();
@@ -2483,7 +2491,7 @@ function renderProcesses() {
       <div class="s">${n('safety_fail')} safety vetoes · hunt loop</div></div>
     <div class="card"><div class="k">paper engine</div>
       <div class="v" style="font-size:17px">${(pc.open || []).length} open</div>
-      <div class="s">${(pc.configs || []).length} configs · last bar ${pc.last_bar ? pc.last_bar.slice(5, 16) : '—'}</div></div>
+      <div class="s">${(pc.configs || []).length} configs · last bar ${pc.last_bar ? fmtNY(pc.last_bar) : '—'}</div></div>
     <div class="card"><div class="k">copy pipeline</div>
       <div class="v" style="font-size:17px">${copyFetchedAt ? ago(copyFetchedAt) : 'never'}</div>
       <div class="s">FomoTop scorecard fetch</div></div>
@@ -2519,7 +2527,7 @@ async function loadCopy() {
     const c = await api('/api/copy');
     copyFetchedAt = c.fetched_at || null;
     document.getElementById('copyMeta').textContent = c.fetched_at
-      ? `scorecard ${String(c.fetched_at).slice(0, 10)} · ${c.total} tracked`
+      ? `scorecard ${new Date(c.fetched_at).toLocaleDateString('en-US', { timeZone: 'America/New_York' })} · ${c.total} tracked`
       : 'no scorecard yet — the scout job fetches it automatically';
     const rows = c.traders || [];
     if (ownerHandle === null) await refreshOwnerHandle();
@@ -3122,7 +3130,9 @@ async function loadJobs() {
       const btn = j.state === 'Running'
         ? `<button class="hbtn" onclick="jobAct('${j.id}','pause')">Pause</button>`
         : `<button class="hbtn" onclick="jobAct('${j.id}','resume')">Resume</button>`;
-      const when = j.last_run ? new Date(j.last_run).toLocaleTimeString() : 'not yet';
+      const when = j.last_run
+        ? new Date(j.last_run).toLocaleTimeString('en-US', { timeZone: 'America/New_York' })
+        : 'not yet';
       slot.innerHTML = `<b>${esc(JOB_LABELS[j.id] || j.id)}</b>` +
         `<span class="${cls}">${st}</span>` +
         `<span class="dim">${esc(j.detail)}</span>` +

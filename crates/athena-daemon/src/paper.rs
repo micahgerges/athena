@@ -671,11 +671,16 @@ impl PaperStore {
     }
 
     pub fn daily_net_pnl(&self) -> f64 {
-        let today = Utc::now().date_naive();
+        // NEW YORK day boundary (owner: "the time zone should be new
+        // york") — closed_ts is RFC3339 UTC, so a lexicographic ≥ against
+        // the NY-midnight instant is exact for the +00:00 format. One
+        // truth: the daily card, the tab title and the daily breaker all
+        // read this function.
+        let start = ny_day_start().to_rfc3339();
         self.conn
             .query_row(
-                "SELECT COALESCE(SUM(net),0) FROM trades WHERE date(closed_ts)=?1",
-                params![today.to_string()],
+                "SELECT COALESCE(SUM(net),0) FROM trades WHERE closed_ts >= ?1",
+                params![start],
                 |r| r.get(0),
             )
             .unwrap_or(0.0)
@@ -1222,7 +1227,9 @@ pub fn tick(
 
         let equity = store.equity(cfg_file.equity_usd);
         let paper_state = RiskState {
-            day: Utc::now().date_naive(),
+            day: Utc::now()
+                .with_timezone(&chrono_tz::America::New_York)
+                .date_naive(),
             daily_pnl: store.daily_net_pnl(),
             hwm_equity: store.hwm(cfg_file.equity_usd),
             stake_funded: cfg_file.equity_usd,
@@ -1347,10 +1354,14 @@ pub fn status_payload(data_dir: &Path, cfg_file: &PaperFile) -> serde_json::Valu
                 }
                 open_detail.push(row);
             }
-            // today's account change (UTC): snapshot the marked equity on
-            // the first status call of each day — the tab title shows
-            // won/lost today (owner request), open moves included
-            let today = Utc::now().date_naive().to_string();
+            // today's account change (NEW YORK day): snapshot the marked
+            // equity on the first status call of each NY day — the tab
+            // title shows won/lost today (owner request), open moves
+            // included; same boundary as daily_net_pnl
+            let today = Utc::now()
+                .with_timezone(&chrono_tz::America::New_York)
+                .date_naive()
+                .to_string();
             let marked = equity + unrealized;
             if s.meta_get("day_key").as_deref() != Some(today.as_str()) {
                 let _ = s.meta_set("day_key", &today);
@@ -1398,9 +1409,31 @@ fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
+/// Midnight today in America/New_York as a UTC instant — THE daily
+/// boundary: the daily card, the tab title, the day anchor and the
+/// daily breaker all derive from it (owner: "the time zone should be
+/// new york").
+fn ny_day_start() -> chrono::DateTime<Utc> {
+    use chrono_tz::America::New_York;
+    let today_ny = Utc::now().with_timezone(&New_York).date_naive();
+    New_York
+        .from_local_datetime(&today_ny.and_hms_opt(0, 0, 0).unwrap())
+        .single()
+        .map(|dt| dt.with_timezone(&Utc))
+        .unwrap_or_else(|| Utc::now()) // DST edge: never panics
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ny_day_start_is_new_york_midnight() {
+        let s = ny_day_start();
+        let in_ny = s.with_timezone(&chrono_tz::America::New_York);
+        assert_eq!(in_ny.time(), chrono::NaiveTime::from_hms_opt(0, 0, 0).unwrap());
+        assert!(s <= Utc::now());
+    }
 
     fn uptrend(n: usize) -> Vec<f64> {
         (0..n).map(|i| 100.0 * 1.002f64.powi(i as i32)).collect()

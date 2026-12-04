@@ -54,6 +54,41 @@ configs:
     position_frac: 0.25
     stop_distance_frac: 0.04
 
+  # Stocks & ETFs (owner,2026-12-04: "start paper trading stocks and
+  # ETFs") — the survivor recipe (mom20 /48h / k1) on the keyless Yahoo
+  # feed (chart.yaml → stock_pairs). Paper-simulated like everything
+  # here; the Alpaca account swaps in the real venue when it exists.
+  # kind: stock → the table's kind filter + chain column know them.
+  - id: stock-spy-mom20-48h-k1
+    pair: SPY
+    producer: mom20
+    horizon: 48
+    k: 1.0
+    position_frac: 0.25
+    stop_distance_frac: 0.04
+    kind: stock
+    label: SPY
+
+  - id: stock-aapl-mom20-48h-k1
+    pair: AAPL
+    producer: mom20
+    horizon: 48
+    k: 1.0
+    position_frac: 0.25
+    stop_distance_frac: 0.04
+    kind: stock
+    label: AAPL
+
+  - id: stock-nvda-mom20-48h-k1
+    pair: NVDA
+    producer: mom20
+    horizon: 48
+    k: 1.0
+    position_frac: 0.25
+    stop_distance_frac: 0.04
+    kind: stock
+    label: NVDA
+
 # ---------------------------------------------------------------- memecoin lane
 # The execution bridge (2026-12-01): scout TAKE verdicts become queued
 # entries here — the SAME risk gate approves them (never around it), the LLM's
